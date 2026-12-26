@@ -203,7 +203,7 @@ return {
         ["${more} more for a free {dish}."] = "Encore ${more}, et c'est offert : {dish}.",
         ["One more {dish} is free."] = "Un de plus, cadeau : {dish}.",
         ["Add 2 {dish}, pay 1."] = "2 pour le prix d'un : {dish}.",
-        ["EatMe deal: buy one {dish}, get one at {place}."] = "Promo EatMe : un acheté, un offert chez {place} ({dish}).",
+        ["EatMe deal: Buy one, get one at {place}."] = "Promo EatMe : un acheté, un offert chez {place} ({dish}).",
         ["EatMe deal: free {dish} at {place}."] = "Promo EatMe : cadeau chez {place} ({dish}).",
         ["EatMe deal: {off}% off at {place}."] = "Promo EatMe : {off} % de remise chez {place}.",
 

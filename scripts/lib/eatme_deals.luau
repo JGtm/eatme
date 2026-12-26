@@ -84,7 +84,7 @@ end
 -- The same in one line, when it comes.
 function Deals.news(d: Deal): string
     local with = { place = d.place, dish = T(d.name), off = OFF * 100 }
-    return if d.kind == "two" then T("EatMe deal: buy one {dish}, get one at {place}.", with)
+    return if d.kind == "two" then T("EatMe deal: Buy one, get one at {place}.", with)
         elseif d.kind == "gift" then T("EatMe deal: free {dish} at {place}.", with) else T("EatMe deal: {off}% off at {place}.", with)
 end
 
