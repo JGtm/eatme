@@ -26,6 +26,8 @@ local History = require("eatme_history")
 local Settings = require("eatme_settings")
 local Give = require("eatme_give")
 local Store = require("eatme_store")
+local Words = require("eatme_words")
+local T, N, L = Words.t, Words.count, Words.later -- in your language: at once; one or several; when it is shown
 
 local KEY_EAT = "F6" -- or the one written in lib\eatme_keys.luau
 do
@@ -84,7 +86,7 @@ end
 
 for _, s in Goods.snacks do -- in the bag since an older version: still good to eat
     local key = string.format("%08X", s[2])
-    BY_KEY[key] = BY_KEY[key] or { name = s[1], about = "Straight from the shelf.", price = 0, shop = 0, item = s[2], gestures = { s[3] }, art = Menus.P[s[4]], key = key }
+    BY_KEY[key] = BY_KEY[key] or { name = s[1], about = L("Straight from the shelf."), price = 0, shop = 0, item = s[2], gestures = { s[3] }, art = Menus.P[s[4]], key = key }
 end
 
 -- What the mod keeps in your fridge itself: eaten the same way, but it comes from there, not from the bag.
@@ -106,8 +108,11 @@ set_prices()
 Settings.changed = function(key: string)
     if key == "prices" then
         set_prices()
+    elseif key == "language" then
+        Words.use(Settings.get("language"))
     end
 end
+Words.use(Settings.get("language"))
 local function all_free(): boolean
     return Settings.get("prices") == "free"
 end
@@ -141,10 +146,7 @@ local function sort_places()
     end)
 end
 
-local function miles(metres: number): string
-    local m = metres / 1609.344
-    return if m < 0.2 then string.format("%d ft", math.floor(metres * 3.2808 / 10 + 0.5) * 10) else string.format("%.1f mi", m)
-end
+local miles = Words.distance
 local function dollars(n: number): string
     local s = tostring(math.floor(n))
     while true do
@@ -201,7 +203,7 @@ local function bag_list(): ({ { dish: Dish, n: number } }, number)
         table.insert(list, { dish = BY_KEY[k], n = n })
         all += n
     end
-    table.sort(list, function(a, b) return a.dish.name < b.dish.name end)
+    table.sort(list, function(a, b) return T(a.dish.name) < T(b.dish.name) end)
     return list, all
 end
 
@@ -245,12 +247,14 @@ local function order_for(dish: Dish, gesture: number): buffer
     return b
 end
 
-local ONE_AT_A_TIME = "Finish your food first, or throw it away (Shift+" .. KEY_EAT .. ")."
+local function one_at_a_time()
+    notice(T("Finish your food first, or throw it away (Shift+{key}).", { key = KEY_EAT }))
+end
 local bag_in_arms: (string) -> boolean = function() return false end -- puts it away; true if there was one
 local food_place: () -> string? = function() return nil end
 local ELSEWHERE = {
-    ground = "Your food is in the bag on the ground. Pick it up first.",
-    trunk = "Your food is in the trunk. Take the bag out first.",
+    ground = L("Your food is in the bag on the ground. Pick it up first."),
+    trunk = L("Your food is in the trunk. Take the bag out first."),
 }
 local free_hands: { dish: Dish, t: number }? = nil -- the delivery bag is put away first
 
@@ -261,27 +265,27 @@ local function serve(dish: Dish)
         return
     end
     if box_in_arms() then
-        notice("Put your groceries down first.")
+        notice(T("Put your groceries down first."))
         return
     end
     if meal ~= nil then
-        notice(ONE_AT_A_TIME)
+        one_at_a_time()
         return
     end
     if game("is_dead", ped) ~= false then
         return
     end
     if game("in_vehicle", ped, true, false, false) ~= false then
-        notice("Not while driving. EatMe has lawyers.")
+        notice(T("Not while driving. EatMe has lawyers."))
         return
     end
     if game("in_water", ped) == true then
-        notice("Wait until you are out of the water.")
+        notice(T("Wait until you are out of the water."))
         return
     end
     local place = food_place()
     if dish.cold == nil and place ~= nil and ELSEWHERE[place] ~= nil then
-        notice(ELSEWHERE[place])
+        notice(T(ELSEWHERE[place]))
         return
     end
     local _, left = bag_list()
@@ -290,12 +294,12 @@ local function serve(dish: Dish)
         return
     end
     if game("running", ped, false) ~= false then
-        notice("Your hands are full.")
+        notice(T("Your hands are full."))
         log("%s: refused, the hands are already busy (item %08X)", dish.name, game("held_item", ped, false) or 0)
         return
     end
     if game("item_valid", dish.item, 0) ~= true then
-        notice("The game does not know this dish.")
+        notice(T("The game does not know this dish."))
         log("%s: item %08X unknown to the game", dish.name, dish.item)
         return
     end
@@ -321,7 +325,7 @@ local function serve(dish: Dish)
     local started = game("start", ped, order)
     log("%s: start %s (health %s, drunk %s)", dish.name, tostring(started), tostring(health), tostring(drunk))
     if started ~= true then
-        notice("The kitchen said no. (see vise.log)")
+        notice(T("The kitchen said no. (see vise.log)"))
         return
     end
     count(dish, -1)
@@ -540,44 +544,46 @@ local function tend_fridge(dt: number)
 end
 
 local HELD = {
-    mission = "The kitchen waits for your mission.", police = "The kitchen waits. You have guests.", water = "The kitchen waits until you are dry.",
-    driving = "The kitchen waits until you stop.", fight = "The kitchen waits. Finish your fight first.", dead = "The kitchen waits. Take your time.",
+    mission = L("The kitchen waits for your mission."), police = L("The kitchen waits. You have guests."), water = L("The kitchen waits until you are dry."),
+    driving = L("The kitchen waits until you stop."), fight = L("The kitchen waits. Finish your fight first."), dead = L("The kitchen waits. Take your time."),
 }
 local function on_event(what: string, more: any?)
     local o = order
     if o == nil then
         return
     end
+    local name = { name = o.name }
     log("order: %s%s", what, if more ~= nil then " (" .. tostring(more) .. ")" else "")
     if what == "hold" then
         o.status = "hold"
-        notice(HELD[tostring(more)] or "The kitchen waits.")
+        notice(T(HELD[tostring(more)] or L("The kitchen waits.")))
     elseif what == "way" then
         o.status = "way"
-        notice(o.name .. " is on the way with your order.")
+        notice(T("{name} is on the way with your order.", name))
     elseif what == "here" then
         o.status = "here"
-        notice(o.name .. (if o.place.home then " is here with your groceries." else " is here with your food."))
+        notice(if o.place.home then T("{name} is here with your groceries.", name) else T("{name} is here with your food.", name))
     elseif what == "blocked" then
         o.status = "here"
-        notice(o.name .. ": \"I'm outside. Come out.\"")
+        notice(T("{name}: \"I'm outside. Come out.\"", name))
     elseif what == "below" then
         o.status = "here"
-        notice(o.name .. ": \"I'm by the elevator. Come down.\"")
+        notice(T("{name}: \"I'm by the elevator. Come down.\"", name))
     elseif what == "last" then
-        notice(o.name .. ": \"Two minutes, then I eat it.\"")
+        notice(T("{name}: \"Two minutes, then I eat it.\"", name))
     elseif what == "paid" then
-        local next_step = if o.place.home then "Take the box to your fridge." else "Press " .. KEY_EAT .. " to eat."
-        notice(if o.paid == "free" then "On the house. " .. next_step else string.format("Paid %s (%s). %s", dollars(o.total), tostring(o.paid), next_step))
+        local next_step = if o.place.home then T("Take the box to your fridge.") else T("Press {key} to eat.", { key = KEY_EAT })
+        notice(if o.paid == "free" then T("On the house. {next}", { next = next_step })
+            else T("Paid {total} ({from}). {next}", { total = dollars(o.total), from = T(tostring(o.paid)), next = next_step }))
         order = nil
     else
         local words = {
-            broke = "Card declined. So was dinner.", late = o.name .. " left. The food did too. No charge.",
-            killed = o.name .. " will not be coming. No charge.", hurt = o.name .. " quit. No charge. No stars.",
-            lost = "EatMe can't find a way to you. No charge.",
-            ["no road"] = "EatMe can't find your door. Order from the street. No charge.",
+            broke = L("Card declined. So was dinner."), late = L("{name} left. The food did too. No charge."),
+            killed = L("{name} will not be coming. No charge."), hurt = L("{name} quit. No charge. No stars."),
+            lost = L("EatMe can't find a way to you. No charge."),
+            ["no road"] = L("EatMe can't find your door. Order from the street. No charge."),
         }
-        notice(words[what] or "Order cancelled. No charge.")
+        notice(T(words[what] or L("Order cancelled. No charge."), name))
         order = nil
     end
 end
@@ -615,7 +621,9 @@ local function send_order(place: Place, list: { { dish: Dish, n: number } }, tot
     log("order from %s: %s, %s", place.name, table.concat(things, ", "), dollars(total))
     local job = {
         name = o.name, sex = sex, who = place.staff[sex], cook = cook, pizza = place.pizza, box = place.home, ride = ride,
-        words = if total > 0 then "TAKE ORDER (" .. dollars(total) .. ")" else "TAKE ORDER",
+        words = function(): string -- said when he stands there: the language may have changed since
+            return if total > 0 then T("TAKE ORDER ({total})", { total = dollars(total) }) else T("TAKE ORDER")
+        end,
         event = on_event,
         pay = function(): boolean
             local from = B.pay(total)
@@ -675,7 +683,7 @@ local function not_yet(o: Order, me: any): string?
     end
     return if game("carrying", me) == true or game("running", me, false) ~= false then "busy" else nil
 end
-local WAITS = { car = "Your order is ready. Get out of the car.", arms = "Your order is ready. Put that down first." }
+local WAITS = { car = L("Your order is ready. Get out of the car."), arms = L("Your order is ready. Put that down first.") }
 local function tend_instant(dt: number)
     local o, me = order, player()
     if o == nil or o.pay == nil or me == nil then
@@ -688,7 +696,7 @@ local function tend_instant(dt: number)
         if words ~= nil and o.told ~= why and not phone_open() then
             o.told = why
             log("instant: waits (%s)", why)
-            notice(words)
+            notice(T(words))
         end
         return
     end
@@ -732,7 +740,7 @@ local function cancel_order(why: string)
     if order ~= nil or courier.stage ~= "idle" then
         courier:cancel(why)
         order = nil
-        notice("Order cancelled. No charge.")
+        notice(T("Order cancelled. No charge."))
     end
 end
 
@@ -839,12 +847,12 @@ end
 
 local function open_page(from: string)
     if not phone_open() then
-        notice("Take your phone out first.")
+        notice(T("Take your phone out first."))
         return
     end
     tell(1, "")
     if screen.version == 0 then
-        notice("EatMe's screen plugin is missing.")
+        notice(T("EatMe's screen plugin is missing."))
         log("eatme_screen.asi does not answer: is it in bin\\plugins?")
         return
     end
@@ -934,20 +942,20 @@ local function thing(y: number, h: number, on: boolean, tint: number, art: numbe
     box(SIDE, y, WIDE, h, 26, if on then C.card_on else C.card)
     box(SIDE + 14, y + 13, side, side, 22, tint)
     dish_art(art, SIDE + 14 + side * 0.08, y + 13 + side * 0.08, side * 0.84)
-    text(name, SIDE + 32 + side, y + h / 2 - 34, if #name > 19 then 22 else 25, 700, C.text, "l", wide)
+    text(name, SIDE + 32 + side, y + h / 2 - 34, if Words.long(name) > 19 then 22 else 25, 700, C.text, "l", wide)
     text(about, SIDE + 32 + side, y + h / 2 + 3, 19, 400, C.dim, "l", wide)
 end
 
 local function add(d: Dish)
     local place = page.place :: Place
     if place.home and not home_on() then
-        say("Your home fridge is off. See Settings.")
+        say(T("Your home fridge is off. See Settings."))
         return
     end
     if basket.place ~= nil and basket.place ~= place and basket_count() > 0 then
         if page.sure ~= "swap" then
             page.sure = "swap"
-            say("Your basket is " .. basket.place.name .. ". Again to empty it.")
+            say(T("Your basket is {place}. Again to empty it.", { place = basket.place.name }))
             return
         end
         basket.n = {}
@@ -955,7 +963,7 @@ local function add(d: Dish)
     page.sure = nil
     local most = if place.home then MOST_BOX else MOST
     if basket_count() >= most then
-        say((if place.home then "The box is full. " else "One courier, two hands. ") .. most .. " things at most.")
+        say(if place.home then T("The box is full. {n} things at most.", { n = most }) else T("One courier, two hands. {n} things at most.", { n = most }))
         return
     end
     page.word = nil
@@ -973,18 +981,19 @@ local function to_basket()
         page.menu_row = page.row
         go("basket", #basket_list() + 1)
     else
-        say("Your basket is empty. Like your stomach.")
+        say(T("Your basket is empty. Like your stomach."))
     end
 end
 
 local STATUS = {
-    cook = { "In the kitchen", "Somebody is washing their hands. Hopefully." },
-    hold = { "On hold", "The kitchen waits until you are free." },
-    way = { "On the way", "Running red lights for you." },
-    here = { "At your door", "Press the button on your courier." },
-    instant = { "Ready", "Put your phone away, hands free." },
+    cook = { L("In the kitchen"), L("Somebody is washing their hands. Hopefully.") },
+    hold = { L("On hold"), L("The kitchen waits until you are free.") },
+    way = { L("On the way"), L("Running red lights for you.") },
+    here = { L("At your door"), L("Press the button on your courier.") },
+    instant = { L("Ready"), L("Put your phone away, hands free.") },
 }
 
+local ENTER = L("Enter")
 local VIEWS: { [string]: () -> View } = {}
 
 -- The round pictures of the categories; the picked one stays in sight.
@@ -996,7 +1005,7 @@ local function draw_cats(y: number)
             local on = i == page.cat
             disc(x + 38, y + 38, 38, if on then C.mustard else C.card)
             dish_art(c[2], x + 12, y + 12, 52)
-            text(c[1], x + 38, y + 82, 17, if on then 800 else 500, if on then C.text else C.dim, "c", CAT_W + 8)
+            text(T(c[1]), x + 38, y + 82, 17, if on then 800 else 500, if on then C.text else C.dim, "c", CAT_W + 8)
         end
     end
 end
@@ -1011,19 +1020,20 @@ local function deal_card(d: Deals.Deal, at: number, on: boolean)
     ramp(SIDE, at, WIDE, 104, 26, if on then 0x38A655 else 0x2F9A48, 0x1B5B2B)
     dish_art(if d.kind == "off" then ART.percent else ART.gift, SIDE + 14, at + 12, 80)
     text(head, SIDE + 110, at + 10, 25, 800, C.text, "l", 345)
-    text(if d.kind == "two" then small .. ", at " .. d.place else d.place, SIDE + 110, at + 43, 19, 600, C.text, "l", 345, 0.9)
-    text((if d.kind == "two" then "" else small .. ", ") .. Clock.span(d.dies - Clock.now()) .. " left", SIDE + 110, at + 69, 18, 400, C.text, "l", 345, 0.75)
+    text(if d.kind == "two" then T("{dish}, at {place}", { dish = small, place = d.place }) else d.place, SIDE + 110, at + 43, 19, 600, C.text, "l", 345, 0.9)
+    local time = Clock.span(d.dies - Clock.now())
+    text(if d.kind == "two" then T("{time} left", { time = time }) else T("{offer}, {time} left", { offer = small, time = time }), SIDE + 110, at + 69, 18, 400, C.text, "l", 345, 0.75)
 end
 
 function VIEWS.home(): View
     local rows: { Row } = {}
     sheet("sheet.png", 8, 16, 336, 92, SIDE - 4, 66, 263, 72)
-    text("Swallow your pride.", SIDE + 4, 140, 21, 400, C.dim)
+    text(T("Swallow your pride."), SIDE + 4, 140, 21, 400, C.dim)
     local whole = Whole.on()
     table.insert(rows, { y = 80, h = 50, r = 25, x = W - SIDE - 122, w = 122, draw = function(at, on)
         box(W - SIDE - 122, at, 122, 50, 25, if whole then C.mustard elseif on then C.card_on else C.card)
         dish_art(if whole then ART.whole else ART.receipt, W - SIDE - 112, at + 7, 36)
-        text("You", W - SIDE - 66, at + 10, 23, 800, if whole then C.ink else C.text)
+        text(T("You"), W - SIDE - 66, at + 10, 23, 800, if whole then C.ink else C.text)
     end,
     enter = function() go("you", 1) end })
     draw_cats(184)
@@ -1034,7 +1044,7 @@ function VIEWS.home(): View
         table.insert(rows, { y = y, h = 96, r = 26, draw = function(at, _)
             box(SIDE, at, WIDE, 96, 26, C.mustard)
             dish_art(if o.pay ~= nil then ART.bag elseif courier.ride == "car" then ART.car else ART.scooter, SIDE + 14, at + 6, 84)
-            text(STATUS[o.status][1], SIDE + 114, at + 15, 27, 800, C.ink, "l", 330)
+            text(T(STATUS[o.status][1]), SIDE + 114, at + 15, 27, 800, C.ink, "l", 330)
             text(o.place.name, SIDE + 114, at + 52, 20, 600, C.ink, "l", 330, 0.75)
         end,
         enter = function() go("track", 1) end })
@@ -1057,9 +1067,9 @@ function VIEWS.home(): View
             y += 98
         end
         local _, all = bag_list()
-        pile("Your bag", "Eat what you paid for.", all, function() go("bag", 1) end)
-        pile("Your groceries", "They go in your fridge.", Crate.count(), function()
-            say(if home_on() then "Open your fridge: Put Away Groceries." else "Your home fridge is off. See Settings.")
+        pile(T("Your bag"), T("Eat what you paid for."), all, function() go("bag", 1) end)
+        pile(T("Your groceries"), T("They go in your fridge."), Crate.count(), function()
+            say(if home_on() then T("Open your fridge: Put Away Groceries.") else T("Your home fridge is off. See Settings."))
         end)
         local deal = Deals.live()
         if deal ~= nil then
@@ -1075,7 +1085,7 @@ function VIEWS.home(): View
             y += 118
         end
     end
-    text(if page.cat == 1 then "Near you" else cat .. " near you", SIDE + 4, y - 4, 25, 700, C.text)
+    text(if page.cat == 1 then T("Near you") else T("{kind} near you", { kind = T(cat) }), SIDE + 4, y - 4, 25, 700, C.text)
     y += 38
     for _, p in ipairs(PLACES) do
         if page.cat ~= 1 and not p.cats[cat] then
@@ -1088,13 +1098,13 @@ function VIEWS.home(): View
             dish_art(p.art, W - 158, at + 5, 132)
             unclip()
             text(p.name, SIDE + 22, at + (if #p.name > 17 then 17 else 14), if #p.name > 22 then 23 elseif #p.name > 17 then 26 else 30, 800, C.text, "l", 300)
-            text(p.line, SIDE + 22, at + 53, 20, 400, C.text, "l", 285, 0.8)
+            text(T(p.line), SIDE + 22, at + 53, 20, 400, C.text, "l", 285, 0.8)
             box(SIDE + 22, at + 92, 134, 34, 17, if whole then C.green else C.mustard)
-            text("$" .. delivery_fee(p) .. " delivery", SIDE + 89, at + 94, 20, 700, C.ink, "c")
+            text(T("${fee} delivery", { fee = delivery_fee(p) }), SIDE + 89, at + 94, 20, 700, C.ink, "c")
             text(miles(p.far), SIDE + 170, at + 95, 19, 600, C.text, "l", 130, 0.8)
             if Deals.at(p.name) ~= nil then
                 box(W - SIDE - 84, at + 12, 70, 30, 15, C.green)
-                text("DEAL", W - SIDE - 49, at + 15, 17, 900, C.ink, "c")
+                text(T("DEAL"), W - SIDE - 49, at + 15, 17, 900, C.ink, "c")
             end
         end,
         enter = function()
@@ -1106,8 +1116,8 @@ function VIEWS.home(): View
     for _, w in ipairs(rows) do
         w.left, w.right = function() turn_cat(-1) end, function() turn_cat(1) end
     end
-    return { rows = rows, start = 2, top = 66, low = 902, bottom = 940, back = "Close",
-        keys = { { "Enter", "A", "Open" }, { "← →", "← →", "Category" } } }
+    return { rows = rows, start = 2, top = 66, low = 902, bottom = 940, back = T("Close"),
+        keys = { { ENTER, "A", T("Open") }, { "← →", "← →", T("Category") } } }
 end
 
 function VIEWS.menu(): View
@@ -1125,10 +1135,10 @@ function VIEWS.menu(): View
     else
         text(place.name, SIDE + 4, 132, 42, 900, C.text, "l", 300)
     end
-    text(place.line, SIDE + 4, 190, 21, 400, C.text, "l", 280, 0.85)
-    local tag = place.kind .. "  ·  " .. miles(place.far)
-    box(SIDE + 4, 232, 34 + #tag * 9.4, 36, 18, 0x000000, 0.35)
-    text(tag, SIDE + 21 + #tag * 4.7, 235, 20, 700, C.text, "c")
+    text(T(place.line), SIDE + 4, 190, 21, 400, C.text, "l", 280, 0.85)
+    local tag = T(place.kind) .. "  ·  " .. miles(place.far)
+    box(SIDE + 4, 232, 34 + Words.long(tag) * 9.4, 36, 18, 0x000000, 0.35)
+    text(tag, SIDE + 21 + Words.long(tag) * 4.7, 235, 20, 700, C.text, "c")
     box(0, 290, W, 60, 30, C.bg)
     local rows: { Row } = {}
     local top, deal = 330, Deals.at(place.name)
@@ -1142,11 +1152,11 @@ function VIEWS.menu(): View
     end
     for i, d in ipairs(place.dishes) do
         table.insert(rows, { y = top + (i - 1) * 130, h = 116, r = 26, draw = function(at, on)
-            thing(at, 116, on, place.tint, d.art, d.name, d.about, 262)
+            thing(at, 116, on, place.tint, d.art, T(d.name), T(d.about), 262)
             text("$" .. d.price, W - SIDE - 20, at + 20, 28, 800, C.mustard, "r")
             if deal ~= nil and deal.key == d.key and deal.kind ~= "off" then
                 box(W - SIDE - 88, at + 64, 70, 30, 15, C.green)
-                text(if deal.kind == "two" then "2 for 1" else "GIFT", W - SIDE - 53, at + 67, 17, 800, C.ink, "c")
+                text(if deal.kind == "two" then T("2 for 1") else T("GIFT"), W - SIDE - 53, at + 67, 17, 800, C.ink, "c")
             end
             local n = if mine then basket.n[d.key] else nil
             if n then
@@ -1162,21 +1172,21 @@ function VIEWS.menu(): View
         end,
         right = to_basket })
     end
-    return { rows = rows, top = 66, low = 856, bottom = 890, back = "Back",
-        keys = { { "Enter", "A", "Add" }, { "←", "←", "Less" }, { "→", "→", "Basket" } } }
+    return { rows = rows, top = 66, low = 856, bottom = 890, back = T("Back"),
+        keys = { { ENTER, "A", T("Add") }, { "←", "←", T("Less") }, { "→", "→", T("Basket") } } }
 end
 
 function VIEWS.basket(): View
     local place = basket.place
     local list, b = basket_list(), bill()
-    text("Your basket", SIDE + 4, 78, 42, 900, C.text)
-    text(if place ~= nil then place.name else "Nothing yet", SIDE + 4, 130, 22, 400, C.dim)
+    text(T("Your basket"), SIDE + 4, 78, 42, 900, C.text)
+    text(if place ~= nil then place.name else T("Nothing yet"), SIDE + 4, 130, 22, 400, C.dim)
     local rows: { Row } = {}
     local y = 178
     for _, e in ipairs(list) do
         table.insert(rows, { y = y, h = 92, r = 26, draw = function(at, on)
-            thing(at, 92, on, (place :: Place).tint, e.dish.art, e.dish.name,
-                "$" .. e.dish.price .. " each" .. (if b.deal ~= nil and b.deal.key == e.dish.key then ", 1 free" else ""), 230)
+            thing(at, 92, on, (place :: Place).tint, e.dish.art, T(e.dish.name),
+                if b.deal ~= nil and b.deal.key == e.dish.key then T("${price} each, 1 free", { price = e.dish.price }) else T("${price} each", { price = e.dish.price }), 230)
             text("-", W - SIDE - 118, at + 26, 30, 800, C.dim, "c")
             text(tostring(e.n), W - SIDE - 78, at + 27, 28, 800, C.text, "c")
             text("+", W - SIDE - 38, at + 26, 30, 800, C.dim, "c")
@@ -1191,23 +1201,23 @@ function VIEWS.basket(): View
         local gift = deal.extra
         box(SIDE, y, WIDE, 76, 26, 0x1F6B33)
         dish_art(gift.art, SIDE + 16, y + 8, 60)
-        text(gift.name, SIDE + 92, y + 9, 23, 700, C.text, "l", 270)
+        text(T(gift.name), SIDE + 92, y + 9, 23, 700, C.text, "l", 270)
         text(deal.word, SIDE + 92, y + 40, 18, 500, C.text, "l", 270, 0.85)
-        text("FREE", W - SIDE - 22, y + 21, 25, 900, C.text, "r")
+        text(T("FREE"), W - SIDE - 22, y + 21, 25, 900, C.text, "r")
         y += 88
     elseif deal ~= nil and deal.say ~= nil then
         box(SIDE, y, WIDE, 52, 26, 0x1F6B33)
         text(deal.say, W / 2, y + 13, 20, 700, C.text, "c", WIDE - 30)
         y += 64
     end
-    local lines: { { any } } = { { "Food", b.food } }
+    local lines: { { any } } = { { T("Food"), b.food } }
     if deal ~= nil and deal.cut > 0 then
-        table.insert(lines, { "Deal, " .. deal.word, -deal.cut })
+        table.insert(lines, { T("Deal, {offer}", { offer = deal.word }), -deal.cut })
     end
     local whole = Whole.on()
-    table.insert(lines, { if whole then "Delivery, EatMe Whole" else "Delivery, " .. miles(if place ~= nil then place.far else 0), b.delivery })
-    table.insert(lines, { "Service fee", b.service })
-    table.insert(lines, { "Fee for the other fees", b.fee })
+    table.insert(lines, { if whole then T("Delivery, EatMe Whole") else T("Delivery, {distance}", { distance = miles(if place ~= nil then place.far else 0) }), b.delivery })
+    table.insert(lines, { T("Service fee"), b.service })
+    table.insert(lines, { T("Fee for the other fees"), b.fee })
     local deep = #lines * 34
     box(SIDE, y + 6, WIDE, deep + 100, 26, C.card)
     for i, l in ipairs(lines) do
@@ -1221,76 +1231,78 @@ function VIEWS.basket(): View
         end
     end
     box(SIDE + 22, y + deep + 34, WIDE - 44, 2, 1, C.line)
-    text("Total", SIDE + 22, y + deep + 48, 28, 800, C.text)
+    text(T("Total"), SIDE + 22, y + deep + 48, 28, 800, C.text)
     text(dollars(b.total), W - SIDE - 22, y + deep + 48, 28, 800, C.mustard, "r")
     y += deep + 120
     local wallet = page.wallet >= b.total
     local can = wallet or page.bank >= b.total
-    text(if b.total == 0 then "On the house. All of it." elseif wallet then "Pay at the door. Wallet: " .. dollars(page.wallet) elseif can then "Pay at the door. BuckMe: " .. dollars(page.bank)
-        else "Wallet " .. dollars(page.wallet) .. ", BuckMe " .. dollars(page.bank), W / 2, y, 20, 400, C.dim, "c", 460)
+    local money = { wallet = dollars(page.wallet), bank = dollars(page.bank) }
+    text(if b.total == 0 then T("On the house. All of it.") elseif wallet then T("Pay at the door. Wallet: {wallet}", money)
+        elseif can then T("Pay at the door. BuckMe: {bank}", money) else T("Wallet {wallet}, BuckMe {bank}", money), W / 2, y, 20, 400, C.dim, "c", 460)
     table.insert(rows, { y = y + 38, h = 76, r = 38, draw = function(at, _)
         box(SIDE, at, WIDE, 76, 38, if can then C.red else C.line)
-        text(if can then "Place order" else "Card declined", W / 2, at + 17, 29, 800, C.text, "c")
+        text(if can then T("Place order") else T("Card declined"), W / 2, at + 17, 29, 800, C.text, "c")
     end,
     enter = function()
         if not can then
-            say("Money is also a side dish.")
+            say(T("Money is also a side dish."))
         elseif order ~= nil then
-            say("One order at a time.")
+            say(T("One order at a time."))
         elseif (place :: Place).home and not home_on() then
-            say("Your home fridge is off. See Settings.")
+            say(T("Your home fridge is off. See Settings."))
         else
             place_order()
             go("track", 1)
         end
     end })
-    return { rows = rows, top = 66, low = 916, bottom = 940, back = "Back",
-        keys = if page.row <= #list then { { "Enter", "A", "One more" }, { "←", "←", "Less" } } else { { "Enter", "A", "Order" } } }
+    return { rows = rows, top = 66, low = 916, bottom = 940, back = T("Back"),
+        keys = if page.row <= #list then { { ENTER, "A", T("One more") }, { "←", "←", T("Less") } } else { { ENTER, "A", T("Order") } } }
 end
 
 function VIEWS.track(): View
     local o = order
     local rows: { Row } = {}
     if o == nil then
-        text("No order", W / 2, 392, 44, 900, C.text, "c")
-        text("Nobody is coming. Ever.", W / 2, 450, 22, 400, C.dim, "c", 460)
-        return { rows = rows, top = 66, low = 902, bottom = 940, back = "Home", keys = {} }
+        text(T("No order"), W / 2, 392, 44, 900, C.text, "c")
+        text(T("Nobody is coming. Ever."), W / 2, 450, 22, 400, C.dim, "c", 460)
+        return { rows = rows, top = 66, low = 902, bottom = 940, back = T("Home"), keys = {} }
     end
     local s = STATUS[o.status]
     disc(W / 2, 216, 132, o.place.tint)
     dish_art(if o.status == "cook" or o.status == "hold" or o.pay ~= nil then o.place.art elseif courier.ride == "car" then ART.car else ART.scooter,
         W / 2 - 100, 116, 200)
-    text(s[1], W / 2, 366, 42, 900, C.text, "c")
-    text(s[2], W / 2, 420, 21, 400, C.dim, "c", 460)
+    text(T(s[1]), W / 2, 366, 42, 900, C.text, "c")
+    text(T(s[2]), W / 2, 420, 21, 400, C.dim, "c", 460)
     local step = if o.status == "here" or o.pay ~= nil then 3 elseif o.status == "way" then 2 else 1
     for i = 1, 3 do
         box(SIDE + (i - 1) * 159, 470, 150, 10, 5, if i <= step then C.mustard else C.line)
     end
     box(SIDE, 506, WIDE, 84, 26, C.card)
-    text(if o.pay ~= nil then "Nobody" else o.name, SIDE + 22, 516, 26, 800, C.text)
-    text(if o.pay ~= nil then "Your courier. Very fast." elseif courier.ride == "car" then "Your courier, by car" else "Your courier, by scooter", SIDE + 22, 551, 19, 400, C.dim)
-    text(if step > 1 and courier.distance ~= nil then miles(courier.distance) elseif o.pay ~= nil then "0 ft" else "...", W - SIDE - 22, 528, 27, 800, C.mustard, "r")
+    text(if o.pay ~= nil then T("Nobody") else o.name, SIDE + 22, 516, 26, 800, C.text)
+    text(if o.pay ~= nil then T("Your courier. Very fast.") elseif courier.ride == "car" then T("Your courier, by car") else T("Your courier, by scooter"), SIDE + 22, 551, 19, 400, C.dim)
+    text(if step > 1 and courier.distance ~= nil then miles(courier.distance) elseif o.pay ~= nil then miles(0) else "...", W - SIDE - 22, 528, 27, 800, C.mustard, "r")
     box(SIDE, 604, WIDE, 176, 26, C.card)
     text(o.place.name, SIDE + 22, 616, 22, 700, C.text, "l", 420)
     local said = {}
     for _, e in ipairs(o.list) do
-        table.insert(said, string.format("%d x %s", e.n, e.dish.name) .. (if o.perks ~= nil and o.perks.key == e.dish.key then ", 1 free" else ""))
+        local what = { n = e.n, dish = T(e.dish.name) }
+        table.insert(said, if o.perks ~= nil and o.perks.key == e.dish.key then T("{n} x {dish}, 1 free", what) else T("{n} x {dish}", what))
     end
     if o.perks ~= nil and o.perks.free ~= nil then
-        table.insert(said, 1, "1 x " .. o.perks.free.name .. ", free")
+        table.insert(said, 1, T("1 x {dish}, free", { dish = T(o.perks.free.name) }))
     end
     for i, words in ipairs(said) do
         local rest = i == 3 and #said > 3
-        text(if rest then string.format("and %d more", #said - 2) else words, SIDE + 22, 648 + (i - 1) * 29, 20, 400, C.dim, "l", 420)
+        text(if rest then T("and {n} more", { n = #said - 2 }) else words, SIDE + 22, 648 + (i - 1) * 29, 20, 400, C.dim, "l", 420)
         if rest then
             break
         end
     end
-    text(if o.total > 0 and o.pay ~= nil then "Pay on arrival" elseif o.total > 0 then "Pay at the door" else "On the house", SIDE + 22, 740, 21, 600, C.text)
+    text(if o.total > 0 and o.pay ~= nil then T("Pay on arrival") elseif o.total > 0 then T("Pay at the door") else T("On the house"), SIDE + 22, 740, 21, 600, C.text)
     text(dollars(o.total), W - SIDE - 22, 736, 26, 800, C.mustard, "r")
     table.insert(rows, { y = 800, h = 66, r = 33, draw = function(at, _)
         box(SIDE, at, WIDE, 66, 33, C.card)
-        text(if page.sure == "cancel" then "Sure? Press again" else "Cancel order", W / 2, at + 16, 24, 700, C.red, "c")
+        text(if page.sure == "cancel" then T("Sure? Press again") else T("Cancel order"), W / 2, at + 16, 24, 700, C.red, "c")
     end,
     enter = function()
         if page.sure == "cancel" then
@@ -1300,17 +1312,17 @@ function VIEWS.track(): View
             page.sure = "cancel"
         end
     end })
-    return { rows = rows, top = 66, low = 902, bottom = 940, back = "Home", keys = { { "Enter", "A", "Cancel it" } } }
+    return { rows = rows, top = 66, low = 902, bottom = 940, back = T("Home"), keys = { { ENTER, "A", T("Cancel it") } } }
 end
 
 function VIEWS.bag(): View
     local list = bag_list()
     local rows: { Row } = {}
-    text("Your bag", SIDE + 4, 78, 42, 900, C.text)
-    text(if #list > 0 then "Pick one, then put your phone away." else "Nothing in here. Like your plans.", SIDE + 4, 130, 22, 400, C.dim, "l", 460)
+    text(T("Your bag"), SIDE + 4, 78, 42, 900, C.text)
+    text(if #list > 0 then T("Pick one, then put your phone away.") else T("Nothing in here. Like your plans."), SIDE + 4, 130, 22, 400, C.dim, "l", 460)
     for i, e in ipairs(list) do
         table.insert(rows, { y = 184 + (i - 1) * 114, h = 102, r = 26, draw = function(at, on)
-            thing(at, 102, on, C.line, e.dish.art, e.dish.name, e.dish.about, 270)
+            thing(at, 102, on, C.line, e.dish.art, T(e.dish.name), T(e.dish.about), 270)
             text("x" .. e.n, W - SIDE - 20, at + 34, 27, 800, C.mustard, "r")
         end,
         enter = function()
@@ -1320,41 +1332,42 @@ function VIEWS.bag(): View
             go("done", 1)
         end })
     end
-    return { rows = rows, top = 66, low = 902, bottom = 940, back = "Home", keys = if #list > 0 then { { "Enter", "A", "Eat" } } else {} }
+    return { rows = rows, top = 66, low = 902, bottom = 940, back = T("Home"), keys = if #list > 0 then { { ENTER, "A", T("Eat") } } else {} }
 end
 
 function VIEWS.you(): View
     local rows: { Row } = {}
     local orders, spent = History.totals()
-    text("You", SIDE + 4, 78, 42, 900, C.text)
-    text(if orders == 0 then "No orders yet. Your fridge must be scary." else string.format("%d order%s. %s, gone forever.", orders,
-        if orders == 1 then "" else "s", dollars(spent)), SIDE + 4, 130, 22, 400, C.dim, "l", 460)
+    text(T("You"), SIDE + 4, 78, 42, 900, C.text)
+    text(if orders == 0 then T("No orders yet. Your fridge must be scary.")
+        else N(orders, "{n} order. {total}, gone forever.", "{n} orders. {total}, gone forever.", { total = dollars(spent) }), SIDE + 4, 130, 22, 400, C.dim, "l", 460)
     local on = Whole.on()
     table.insert(rows, { y = 180, h = 214, r = 30, draw = function(at, _)
         ramp(SIDE, at, WIDE, 214, 30, 0xFFD45E, 0xE08A1B)
         dish_art(ART.whole, W - SIDE - 128, at + 8, 118)
         text("EatMe Whole", SIDE + 24, at + 16, 34, 900, C.ink, "l", 320)
-        text("$0 delivery on every order.", SIDE + 24, at + 64, 21, 600, C.ink, "l", 320)
-        text("The other fees stay. They're family.", SIDE + 24, at + 92, 19, 500, C.ink, "l", 330, 0.75)
+        text(T("$0 delivery on every order."), SIDE + 24, at + 64, 21, 600, C.ink, "l", 320)
+        text(T("The other fees stay. They're family."), SIDE + 24, at + 92, 19, 500, C.ink, "l", 330, 0.75)
         box(SIDE + 20, at + 138, WIDE - 40, 58, 29, if on then 0xFFF3D0 else C.red)
-        text(if on then string.format("On, %s left.", Whole.left()) .. (if Whole.saved() > 0 then " " .. dollars(Whole.saved()) .. " saved." else "")
-            elseif page.sure == "whole" then string.format("Sure? Pay $%d now", Whole.PRICE)
-            else string.format("$%d for %d days", Whole.PRICE, Whole.DAYS), W / 2, at + 151, 23, 800, if on then C.ink else C.text, "c", WIDE - 60)
+        local deal = { price = Whole.PRICE, days = Whole.DAYS, time = Whole.left(), total = dollars(Whole.saved()) }
+        text(if on then (if Whole.saved() > 0 then T("On, {time} left. {total} saved.", deal) else T("On, {time} left.", deal))
+            elseif page.sure == "whole" then T("Sure? Pay ${price} now", deal)
+            else T("${price} for {days} days", deal), W / 2, at + 151, 23, 800, if on then C.ink else C.text, "c", WIDE - 60)
     end,
     enter = function()
         if on then
-            say("Already on. " .. Whole.left() .. " left.")
+            say(T("Already on. {time} left.", { time = Whole.left() }))
         elseif all_free() then
-            say("It's all free already. Keep your money.")
+            say(T("It's all free already. Keep your money."))
         elseif math.max(page.wallet, page.bank) < Whole.PRICE then
-            say("Card declined. Stay half.")
+            say(T("Card declined. Stay half."))
         elseif page.sure ~= "whole" then
             page.sure = "whole"
         else
             page.sure = nil
             local from = Whole.buy()
             page.money_t = 0
-            say(if from ~= nil then string.format("You are Whole now. $%d, %s.", Whole.PRICE, from) else "Card declined. Stay half.")
+            say(if from ~= nil then T("You are Whole now. ${price}, {from}.", { price = Whole.PRICE, from = T(from) }) else T("Card declined. Stay half."))
         end
     end })
     table.insert(rows, { y = 408, h = 80, r = 26, draw = function(at, lit)
@@ -1364,18 +1377,18 @@ function VIEWS.you(): View
             stroke(x, y, x + 44, y, 4, C.dim)
             disc(x + 44 * k, y, 7, C.mustard)
         end
-        text("Settings", SIDE + 98, at + 9, 26, 800, C.text)
-        text("Delivery, prices, deals, fridge.", SIDE + 98, at + 43, 19, 400, C.dim)
+        text(T("Settings"), SIDE + 98, at + 9, 26, 800, C.text)
+        text(T("Delivery, prices, deals, fridge."), SIDE + 98, at + 43, 19, 400, C.dim)
         text(">", W - SIDE - 26, at + 22, 28, 800, C.dim, "r")
     end,
     enter = function()
         page.you_row = 2
         go("settings", 1)
     end })
-    text("Past orders", SIDE + 4, 510, 25, 700, C.text)
+    text(T("Past orders"), SIDE + 4, 510, 25, 700, C.text)
     local list = History.list()
     if #list == 0 then
-        text("They will show up here. They always do.", SIDE + 4, 550, 20, 400, C.dim, "l", 460)
+        text(T("They will show up here. They always do."), SIDE + 4, 550, 20, 400, C.dim, "l", 460)
     end
     for i, p in ipairs(list) do
         local place = nil :: Place?
@@ -1388,7 +1401,7 @@ function VIEWS.you(): View
         end
         table.insert(rows, { y = 552 + (i - 1) * 110, h = 98, r = 26, draw = function(at, lit)
             thing(at, 98, lit, if place ~= nil then place.tint else C.line, if place ~= nil then place.art else ART.bag, p.place,
-                string.format("%d thing%s  ·  %s", n, if n == 1 then "" else "s", History.when(p)), 260)
+                N(n, "{n} thing  ·  {when}", "{n} things  ·  {when}", { when = History.when(p) }), 260)
             text(dollars(p.total), W - SIDE - 20, at + 32, 26, 800, C.mustard, "r")
         end,
         enter = function()
@@ -1396,33 +1409,33 @@ function VIEWS.you(): View
             go("receipt", 1)
         end })
     end
-    return { rows = rows, top = 66, low = 902, bottom = 940, back = "Home",
-        keys = { { "Enter", "A", if page.row > 1 then "Open" elseif on then "Whole" else "Subscribe" } } }
+    return { rows = rows, top = 66, low = 902, bottom = 940, back = T("Home"),
+        keys = { { ENTER, "A", if page.row > 1 then T("Open") elseif on then T("Whole") else T("Subscribe") } } }
 end
 
 -- Left and right change the one picked, at once. Enter too.
 local ROW_1, ROW, ROW_H = 174, 90, 82
 function VIEWS.settings(): View
     local rows: { Row } = {}
-    text("Settings", SIDE + 4, 78, 42, 900, C.text)
-    text("Changed at once. No refunds on taste.", SIDE + 4, 130, 22, 400, C.dim, "l", 460)
+    text(T("Settings"), SIDE + 4, 78, 42, 900, C.text)
+    text(T("Changed at once. No refunds on taste."), SIDE + 4, 130, 22, 400, C.dim, "l", 460)
     for i, s in ipairs(Settings.list) do
         local c = Settings.now(s)
-        local about, idle = c.about, false
+        local about, idle = T(c.about), false
         if s.key == "rides" and Settings.get("delivery") == "instant" then
-            about, idle = "Nobody rides: delivery is instant.", true
+            about, idle = T("Nobody rides: delivery is instant."), true
         elseif s.key == "deals" and all_free() then
-            about, idle = "Nothing cheaper than free.", true
+            about, idle = T("Nothing cheaper than free."), true
         elseif s.key == "shopping" and not home_on() then
-            about, idle = "Needs the home fridge.", true
+            about, idle = T("Needs the home fridge."), true
         end
         table.insert(rows, { y = ROW_1 + (i - 1) * ROW, h = ROW_H, r = 24, draw = function(at, on)
             box(SIDE, at, WIDE, ROW_H, 24, if on then C.card_on else C.card)
-            text(s.name, SIDE + 22, at + 8, 25, 700, C.text, "l", 215)
+            text(T(s.name), SIDE + 22, at + 8, 25, 700, C.text, "l", 215)
             local right = W - SIDE - 18
             text(">", right, at + 7, 26, 800, if on then C.text else C.dim, "r")
             text("<", right - 186, at + 7, 26, 800, if on then C.text else C.dim, "l")
-            text(c.word, right - 93, at + 9, 23, 800, if idle then C.dim else C.mustard, "c", 146)
+            text(T(c.word), right - 93, at + 9, 23, 800, if idle then C.dim else C.mustard, "c", 146)
             text(about, SIDE + 22, at + 45, 20, 400, C.dim, "l", 424)
         end,
         enter = function() Settings.turn(s, 1) end,
@@ -1436,7 +1449,7 @@ function VIEWS.settings(): View
             box(SIDE, at, WIDE, ROW_H, 24, if on then C.card_on else C.card)
             text(name, SIDE + 22, at + 8, 25, 700, C.text, "l", 215)
             box(W - SIDE - 166, at + 6, 148, 36, 18, if sure then C.red else C.line)
-            text(if sure then "Sure?" else word, W - SIDE - 92, at + 9, 22, 800, C.text, "c", 136)
+            text(if sure then T("Sure?") else word, W - SIDE - 92, at + 9, 22, 800, C.text, "c", 136)
             text(if sure then warns else about, SIDE + 22, at + 45, 20, 400, C.dim, "l", 424)
         end,
         enter = function()
@@ -1446,12 +1459,12 @@ function VIEWS.settings(): View
             end
         end })
     end
-    throw(1, "clear", "Bags and orders", "Clear all", "Stuck after a loaded save? Start clean.", "Again: the food in them goes too.", function()
-        return if clear_all() then "All gone. Your fridge is untouched." else "Not during a mission."
+    throw(1, "clear", T("Bags and orders"), T("Clear all"), T("Stuck after a loaded save? Start clean."), T("Again: the food in them goes too."), function()
+        return if clear_all() then T("All gone. Your fridge is untouched.") else T("Not during a mission.")
     end)
-    throw(2, "empty", "Fridge stock", "Clear fridge", "Throws out all you keep at home.", "Again: all of it goes, no refunds.", Fridge.empty)
-    return { rows = rows, top = 66, low = 902, bottom = 940, back = "Back",
-        keys = { if page.row > #Settings.list then { "Enter", "A", "Clear" } else { "← →", "← →", "Change" } } }
+    throw(2, "empty", T("Fridge stock"), T("Clear fridge"), T("Throws out all you keep at home."), T("Again: all of it goes, no refunds."), Fridge.empty)
+    return { rows = rows, top = 66, low = 902, bottom = 940, back = T("Back"),
+        keys = { if page.row > #Settings.list then { ENTER, "A", T("Clear") } else { "← →", "← →", T("Change") } } }
 end
 
 -- Puts a past order back in the basket, at today's prices.
@@ -1460,7 +1473,7 @@ local function again(p: History.Past)
         if q.name == p.place then
             if basket_count() > 0 and page.sure ~= "again" then
                 page.sure = "again"
-                say("Your basket is not empty. Again to empty it.")
+                say(T("Your basket is not empty. Again to empty it."))
                 return
             end
             local n, left = {}, if q.home then MOST_BOX else MOST
@@ -1480,37 +1493,37 @@ local function again(p: History.Past)
             end
         end
     end
-    say("They don't make that any more.")
+    say(T("They don't make that any more."))
 end
 
 function VIEWS.receipt(): View
     local p = page.past :: History.Past
     local rows: { Row } = {}
     text(p.place, SIDE + 4, 78, if #p.place > 17 then 30 else 40, 900, C.text, "l", 460)
-    text("Delivered. " .. History.when(p) .. ".", SIDE + 4, 130, 22, 400, C.dim)
+    text(T("Delivered. {when}.", { when = History.when(p) }), SIDE + 4, 130, 22, 400, C.dim)
     local deep = #p.list * 38 + (if p.spared > 0 then 38 else 0)
     box(SIDE, 184, WIDE, deep + 96, 26, C.card)
     local y = 200
     for _, e in ipairs(p.list) do
         local dish = BY_KEY[e.key]
-        text(string.format("%d x %s", e.n, if dish ~= nil then dish.name else "Something"), SIDE + 22, y, 23, 500, C.text, "l", 420)
+        text(T("{n} x {dish}", { n = e.n, dish = if dish ~= nil then T(dish.name) else T("Something") }), SIDE + 22, y, 23, 500, C.text, "l", 420)
         y += 38
     end
     if p.spared > 0 then
-        text("Delivery spared by EatMe Whole", SIDE + 22, y, 20, 400, C.green, "l", 340)
+        text(T("Delivery spared by EatMe Whole"), SIDE + 22, y, 20, 400, C.green, "l", 340)
         text(dollars(p.spared), W - SIDE - 22, y, 21, 600, C.green, "r")
         y += 38
     end
     box(SIDE + 22, y + 8, WIDE - 44, 2, 1, C.line)
-    text("Total, with fees", SIDE + 22, y + 24, 25, 800, C.text)
+    text(T("Total, with fees"), SIDE + 22, y + 24, 25, 800, C.text)
     text(dollars(p.total), W - SIDE - 22, y + 22, 28, 800, C.mustard, "r")
     table.insert(rows, { y = y + 100, h = 76, r = 38, draw = function(at, _)
         box(SIDE, at, WIDE, 76, 38, C.red)
-        text("Order again", W / 2, at + 17, 29, 800, C.text, "c")
+        text(T("Order again"), W / 2, at + 17, 29, 800, C.text, "c")
     end,
     enter = function() again(p) end })
-    text("Today's prices. They only go one way.", W / 2, y + 190, 19, 400, C.dim, "c", 460)
-    return { rows = rows, top = 66, low = 902, bottom = 940, back = "Back", keys = { { "Enter", "A", "Order again" } } }
+    text(T("Today's prices. They only go one way."), W / 2, y + 190, 19, 400, C.dim, "c", 460)
+    return { rows = rows, top = 66, low = 902, bottom = 940, back = T("Back"), keys = { { ENTER, "A", T("Order again") } } }
 end
 
 function VIEWS.done(): View
@@ -1518,12 +1531,12 @@ function VIEWS.done(): View
     disc(W / 2, 330, 128, C.mustard)
     if dish ~= nil then
         dish_art(dish.art, W / 2 - 96, 234, 192)
-        text(dish.name, W / 2, 490, 38, 900, C.text, "c", 470)
-        text(dish.about, W / 2, 542, 22, 400, C.dim, "c", 460)
+        text(T(dish.name), W / 2, 490, 38, 900, C.text, "c", 470)
+        text(T(dish.about), W / 2, 542, 22, 400, C.dim, "c", 460)
     end
-    text("Put your phone away.", W / 2, 640, 28, 700, C.text, "c")
-    text("Dinner is one second out.", W / 2, 682, 22, 400, C.dim, "c")
-    return { rows = {}, top = 66, low = 902, bottom = 940, back = "Close", keys = {} }
+    text(T("Put your phone away."), W / 2, 640, 28, 700, C.text, "c")
+    text(T("Dinner is one second out."), W / 2, 682, 22, 400, C.dim, "c")
+    return { rows = {}, top = 66, low = 902, bottom = 940, back = T("Close"), keys = {} }
 end
 
 local BACK = { menu = "home", track = "home", bag = "home", you = "home", receipt = "you", settings = "you", basket = "menu" } -- not "done": see go_back
@@ -1581,7 +1594,7 @@ end
 local function status_bar()
     local h, m = game("hours"), game("minutes")
     if type(h) == "number" and type(m) == "number" then
-        text(string.format("%d:%02d", (h - 1) % 12 + 1, m), SIDE + 12, 17, 23, 700, C.text)
+        text(Words.clock(h, m), SIDE + 12, 17, 23, 700, C.text)
     end
     for i = 1, 4 do
         box(W - 112 + i * 9, 42 - i * 5, 6, i * 5, 2, C.text)
@@ -1592,7 +1605,7 @@ local function status_bar()
 end
 
 local function key_hint(key: string, word: string, x: number, right: boolean?): number
-    local wide, words = 20 + #string.gsub(key, "[\128-\191]", "") * 10, #word * 10 + 6
+    local wide, words = 20 + #string.gsub(key, "[\128-\191]", "") * 10, Words.long(word) * 10 + 6
     local left = if right then x - wide - words else x
     box(left, 966, wide, 32, 9, C.line)
     text(key, left + wide / 2, 969, 18, 700, C.text, "c")
@@ -1670,10 +1683,10 @@ local function draw_page(dt: number): string
         local mine = count > 0 and basket.place == page.place
         box(SIDE, 874, WIDE, 70, 35, if count > 0 then C.red else C.card)
         if count > 0 then
-            text(if mine then "Basket" else "Basket (" .. (basket.place :: Place).name .. ")", SIDE + 34, 887, if mine then 28 else 22, 800, C.text, "l", 300)
+            text(if mine then T("Basket") else T("Basket ({place})", { place = (basket.place :: Place).name }), SIDE + 34, 887, if mine then 28 else 22, 800, C.text, "l", 300)
             text(count .. "  ·  " .. dollars(bill().food), W - SIDE - 34, 887, 28, 800, C.text, "r")
         else
-            text("Pick something. Anything.", W / 2, 891, 23, 600, C.dim, "c")
+            text(T("Pick something. Anything."), W / 2, 891, 23, 600, C.dim, "c")
         end
     end
     if page.word ~= nil then
@@ -1689,9 +1702,9 @@ local function draw_page(dt: number): string
     local pad = Input.device() == "pad"
     local x = SIDE
     for _, k in ipairs(v.keys) do
-        x = key_hint(if pad then k[2] else k[1], k[3], x)
+        x = key_hint(if pad then k[2] else T(k[1]), k[3], x)
     end
-    key_hint(if pad then "B" else "Bksp", v.back, W - SIDE - 6, true)
+    key_hint(if pad then "B" else T("Bksp"), v.back, W - SIDE - 6, true)
     return table.concat(out, "\n") .. "\n"
 end
 
@@ -1711,7 +1724,7 @@ local function show_page(dt: number)
         page.told = true
         log("after 3 s: copied %d times onto the phone, state %d", screen.copies - page.copies, screen.state)
         if screen.copies == page.copies then
-            notice("EatMe can't find your phone's screen. (see eatme_screen.log)")
+            notice(T("EatMe can't find your phone's screen. (see eatme_screen.log)"))
         end
     end
 end
@@ -1755,19 +1768,19 @@ end
 
 local function eat_next()
     if meal ~= nil then
-        notice(ONE_AT_A_TIME)
+        one_at_a_time()
         return
     elseif free_hands ~= nil then
         return -- on its way
     elseif phone_open() then
-        notice("Put your phone away first.")
+        notice(T("Put your phone away first."))
         return
     end
     local list = bag_list()
     if #list == 0 and (Crate.bag:count() > 0 or Grocer.open()) then
-        notice(if Grocer.open() then "Your bag is empty. The shelves are right there." else "Nothing to eat in there. It goes in your fridge first.")
+        notice(if Grocer.open() then T("Your bag is empty. The shelves are right there.") else T("Nothing to eat in there. It goes in your fridge first."))
     elseif #list == 0 then
-        notice("Your bag is empty. Open EatMe on your phone.")
+        notice(T("Your bag is empty. Open EatMe on your phone."))
         bag_in_arms("empty")
     else
         serve(list[1].dish)
@@ -1783,8 +1796,7 @@ local function tend_deals(dt: number)
     end
     deal_wait = 5
     if player() ~= nil and game("mission") ~= true and Deals.tick(PLACES) then
-        local d = Deals.live() :: Deals.Deal
-        notice(string.format("EatMe deal: %s at %s.", string.gsub(Deals.words(d), "^Free", "free"), d.place))
+        notice(Deals.news(Deals.live() :: Deals.Deal))
     end
 end
 
@@ -1794,6 +1806,7 @@ end
 
 local function tick(dt: number)
     G.next_tick()
+    Words.tick(dt)
     Clock.tick(dt)
     tend_deals(dt)
     Give.tick(dt)
@@ -1807,7 +1820,7 @@ local function tick(dt: number)
         elseif meal ~= nil then
             throw_meal()
         elseif not my_bag:down() and not my_box:down() then
-            notice("No bag in your arms.")
+            notice(T("No bag in your arms."))
         end
     end
     watch_meal(dt)

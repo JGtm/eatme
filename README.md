@@ -97,10 +97,20 @@ To change F6: scripts/lib/eatme_keys.luau, then restart the game.
   Deals              on or off
   Home fridge        off gives the game's own fridge back
   Grocery shopping   off: stores work as without the mod
+  Language           the game's, or one you pick
   Bags and orders    clears everything on the way or in your bags. Use it if
                      loading an older save left things behind.
   Fridge stock       empties your fridge for good
 ```
+
+## Languages
+EatMe speaks the language of the game when it knows it: English and French for now.
+Anything not translated yet shows in English.
+
+To add one: copy scripts/lib/eatme_words_fr.luau, translate the right side of each
+line, and add one line to Words.languages in scripts/lib/eatme_words.luau. A new dish
+only needs its line in eatme_menus.luau: translations can follow later.
+
 
 ## Good to know
   * The kitchen waits while you are in a mission, chased, fighting, driving or

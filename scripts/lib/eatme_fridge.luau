@@ -10,13 +10,15 @@ local Back = require("eatme_putback")
 local Arm = require("eatme_arm")
 local Crate = require("eatme_crate")
 local Goods = require("eatme_goods")
+local Words = require("eatme_words")
+local T, L = Words.t, Words.later
 local game, log, notice = B.game, B.log, B.notice
 
 local Fridge = {}
 
 -- Things the game itself puts in a home's fridge, and takes out of it when you drink them.
 local BEER, WATER, SODA = 0x644970A6, 0x69BC5388, 0xF1141769
-local NAMES: { [number]: string } = { [BEER] = "Pindayho Beer", [WATER] = "Rainé Water", [SODA] = "Sprunk Fuel Soda" }
+local NAMES: { [number]: string } = { [BEER] = L("Pindayho Beer"), [WATER] = L("Rainé Water"), [SODA] = L("Sprunk Fuel Soda") }
 
 type Want = { item: number, was: number, step: number, t: number, inv: number, bottle: any, pack: boolean }
 -- Groceries going from the box to the shelves, one kind at a time: asked to the game, counted, seen on the shelf when the hand is there.
@@ -41,7 +43,7 @@ local now = { stock = nil :: Stock?, t = 0, inv = 0, why = "", turn = 0, said = 
 
 local function said(item: number, n: number): string
     local name = NAMES[item] or string.format("%08X", item)
-    return if n > 0 then string.format("%s x%d at home.", name, n) else string.format("No %s left at home.", name)
+    return if n > 0 then T("{dish} x{n} at home.", { dish = T(name), n = n }) else T("No {dish} left at home.", { dish = T(name) })
 end
 
 -- True when it is turned off, once nothing is going on at the fridge any more. The plugin then leaves every fridge alone ("-").
@@ -74,16 +76,16 @@ end
 -- Throws away all that the one you play keeps at home, and what the mod keeps for the game. What to tell you now; the rest follows.
 function Fridge.empty(): string
     if game("mission") == true then
-        return "Not during a mission."
+        return T("Not during a mission.")
     elseif now.wipe ~= nil or now.stock ~= nil or now.want ~= nil or now.list or Back.going() ~= nil then
-        return "One moment, the fridge is busy."
+        return T("One moment, the fridge is busy.")
     end
     local cold, home, why = Crate.cold:count(), Store.home()
     if cold == 0 and (home == nil or #Store.list(home) == 0) then
         if home == nil then
             log("storage: %s", why)
         end
-        return if home == nil then "No storage at home yet." else "Already empty. Like your heart."
+        return if home == nil then T("No storage at home yet.") else T("Already empty. Like your heart.")
     end
     Crate.cold:clear()
     now.t = 0
@@ -91,7 +93,7 @@ function Fridge.empty(): string
     if home ~= nil then
         now.wipe = { inv = home.inv, item = nil, n = 0, was = 0, t = 0, gone = cold, single = false, stuck = {} }
     end
-    return "Emptying the fridge."
+    return T("Emptying the fridge.")
 end
 
 local function wipe(dt: number)
@@ -134,7 +136,7 @@ local function wipe(dt: number)
     end
     now.wipe, now.t = nil, 0
     log("fridge: emptied of %d things, %d could not go", w.gone, left)
-    notice(if left == 0 then string.format("Fridge emptied: %d gone.", w.gone) else string.format("%d gone, the game kept %d.", w.gone, left))
+    notice(if left == 0 then T("Fridge emptied: {n} gone.", { n = w.gone }) else T("{n} gone, the game kept {left}.", { n = w.gone, left = left }))
 end
 
 Back.at_fridge = function(): boolean
@@ -163,7 +165,7 @@ local function put_back(held: any)
     end
     local home, why = Store.home()
     if home == nil then
-        notice("No storage at home (" .. why .. ").")
+        notice(T("No storage at home ({why}).", { why = T(why) }))
         return
     end
     local was = Store.how_many(home, item)
@@ -171,7 +173,7 @@ local function put_back(held: any)
         now.want = { item = item, was = was, step = n, t = 0, inv = home.inv, bottle = bottle, pack = held.left ~= nil }
         now.t = 0.1
     else
-        notice("The fridge would not take it.")
+        notice(T("The fridge would not take it."))
     end
 end
 
@@ -183,8 +185,8 @@ local function next_kind(s: Stock)
         now.stock = nil
         local left = Crate.count()
         log("groceries: %d put away in %.1f s, %d left", s.moved, s.all, left)
-        notice(if s.moved == 0 then "The fridge would not take it." elseif left == 0 then "Groceries put away. Look at you, an adult."
-            else string.format("%d put away, %d still to go.", s.moved, left))
+        notice(if s.moved == 0 then T("The fridge would not take it.") elseif left == 0 then T("Groceries put away. Look at you, an adult.")
+            else T("{n} put away, {left} still to go.", { n = s.moved, left = left }))
         return
     end
     s.item, s.n, s.t, s.step, s.there, s.was = line.item, line.n, 0, "ask", false, (Store.how_many(home, line.item))
@@ -245,7 +247,7 @@ local function groceries(): string?
         return nil
     end
     local n = at_hand()
-    return if n > 0 then string.format("Put Away Groceries x%d", n) else nil
+    return if n > 0 then T("Put Away Groceries x{n}", { n = n }) else nil
 end
 
 -- All that is at hand goes in, one kind after the other.
@@ -272,11 +274,11 @@ local function tell()
     end
     local held = if now.want == nil then Back.ready() else nil
     local opener = held ~= nil and held.left ~= nil
-    local row = if opener then string.format("Put Back Open Pack x%d", (held :: any).left) elseif held == nil and now.want == nil then groceries() else nil
+    local row = if opener then T("Put Back Open Pack x{n}", { n = (held :: any).left }) elseif held == nil and now.want == nil then groceries() else nil
     if game("mission") == true then -- the fridge of a house is then the game's: nothing leaves it
         words ..= if words == "" then "!" else "\n!"
     end
-    local opened, picked, list, which, theirs = B.at_home(words, if held ~= nil and not opener then held.item else nil, row)
+    local opened, picked, list, which, theirs = B.at_home(words, if held ~= nil and not opener then held.item else nil, if row ~= nil then Words.cut(row, 100) else nil)
     if opened == nil then
         return
     end
@@ -290,7 +292,7 @@ local function tell()
             put_away()
         end
         if at_hand() == 0 and why ~= nil then
-            notice(if why == "trunk" then "Your groceries are in the trunk." else "Your groceries are not here. Bring them to the fridge.")
+            notice(if why == "trunk" then T("Your groceries are in the trunk.") else T("Your groceries are not here. Bring them to the fridge."))
         end
     end
     if list ~= now.list then
@@ -389,12 +391,12 @@ function Fridge.tick(dt: number)
     -- the plugin needs the numbers before the fridge is opened
     local lines = {}
     for _, item in order do
-        table.insert(lines, string.format("%08X\t%d", item, total[item]) .. (if Goods.names[item] ~= nil then "\t" .. Goods.names[item] else ""))
+        table.insert(lines, string.format("%08X\t%d", item, total[item]) .. (if Goods.names[item] ~= nil then "\t" .. Words.cut(T(Goods.names[item]), 80) else ""))
     end
     for _, line in Crate.cold:list() do
         local cold = Goods.cold[line.item]
         if cold ~= nil then
-            table.insert(lines, string.format("*%08X\t%d\t%s", line.item, line.n, cold.name))
+            table.insert(lines, string.format("*%08X\t%d\t%s", line.item, line.n, Words.cut(T(cold.name), 80)))
             now.total[line.item] = (now.total[line.item] or 0) + line.n
         end
     end
@@ -413,7 +415,7 @@ function Fridge.tick(dt: number)
             if want.bottle ~= nil then
                 now.open = Back.put(want.bottle, want.item, (Shelves.place(want.item, n)), want.step) or now.open
                 if want.pack then
-                    notice(string.format("Opened pack: %d left on the shelf.", want.step))
+                    notice(T("Opened pack: {n} left on the shelf.", { n = want.step }))
                 end
             else
                 notice(said(want.item, n))
@@ -424,7 +426,7 @@ function Fridge.tick(dt: number)
             now.want = nil
         elseif want.t > (if want.bottle ~= nil then 2.5 else 5) then
             log("storage: %08X, still %d after %.1f s, wanted %d", want.item, n, want.t, want.was + want.step)
-            notice(if want.bottle ~= nil then "The fridge would not take it." else "The game took the order but did nothing. " .. said(want.item, n))
+            notice(if want.bottle ~= nil then T("The fridge would not take it.") else T("The game took the order but did nothing. {next}", { next = said(want.item, n) }))
             now.want = nil
         end
     end

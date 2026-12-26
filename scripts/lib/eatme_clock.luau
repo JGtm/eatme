@@ -2,6 +2,7 @@
 -- (The deals and EatMe Whole run on this. One day of the game is 48 minutes.)
 
 local B = require("eatme_base")
+local Words = require("eatme_words")
 
 local Clock = { DAY = 1440 } -- in minutes of the game
 
@@ -61,11 +62,11 @@ end
 function Clock.span(minutes: number): string
     local days = math.floor(minutes / Clock.DAY + 0.5)
     if minutes >= Clock.DAY * 0.9 then
-        return if days <= 1 then "1 day" else days .. " days"
+        return Words.count(math.max(days, 1), "{n} day", "{n} days")
     elseif minutes >= 60 then
-        return math.floor(minutes / 60 + 0.5) .. " h"
+        return Words.t("{n} h", { n = math.floor(minutes / 60 + 0.5) })
     end
-    return math.max(1, math.floor(minutes)) .. " min"
+    return Words.t("{n} min", { n = math.max(1, math.floor(minutes)) })
 end
 
 return Clock
