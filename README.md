@@ -10,10 +10,19 @@ GTA VI single-player mod (VISE script and plugin), for game v1.0.2.1.
 
 ![A courier with your order](screenshots/courier.jpg)
 
+EatMe does two things: food delivery on the game's own phone, and a fridge at home
+that's really yours.
+
+## Your fridge
+
+- The fridges in your safehouses show what you bought, and how many of each. No more paying for your own beer.
+- Fill it with a delivery or your own shopping: bring the box or the bag home, open the fridge, Put Away Groceries.
+- The shelves follow: take a beer and there's one less in there. Changed your mind? Put it back.
+- Lucia and Jason share it, and your food is still there after you restart the game.
+
 ![The fridge at home](screenshots/fridge.jpg)
 
-Get hungry, take your phone out, order. EatMe is a food delivery app on the game's
-own phone:
+## The app
 
   * 24 places of the game, 176 dishes and drinks: pizza, burgers, tacos, seafood,
     sweets, cocktails, groceries. Closest first, by category.
@@ -26,8 +35,6 @@ own phone:
     the game.
   * Groceries come in a box, for your fridge. Or do your own shopping: "Take a Bag"
     at the till of a store, and what you pay for on the shelves goes in it.
-  * The fridges in your safehouses show what you really have at home, with how many.
-    Take a beer, put it back.
   * Deals now and then, past orders you can order again, and EatMe Whole, the
     subscription that only removes one of the fees.
 
