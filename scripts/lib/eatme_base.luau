@@ -220,19 +220,21 @@ end
 
 -- What is at home, for the rows of the fridge, and what is in hand and can go back. How many times one was set up (nil without the
 -- plugin), how many times our row was picked in its list, and whether that list is open. Our row is "Put Back" for what is in hand; with
--- nothing in hand it says these words, if any. Last: which of the things the mod keeps was picked (0: our last row).
-function B.at_home(words: string, hand: number?, row: string?): (number?, number, boolean, number)
+-- nothing in hand it says these words, if any. Then: which of the things the mod keeps was picked (0: our last row). Last: the fridge is one
+-- of Homestead that keeps its own list, so no row of ours is in it.
+function B.at_home(words: string, hand: number?, row: string?): (number?, number, boolean, number, boolean)
     local ours = if hand ~= nil then string.format("=%08X", hand) elseif row ~= nil then "+" .. row else nil
     if ours ~= nil then
         words ..= (if words == "" then "" else "\n") .. ours
     end
     local b = B.tell(7, words)
     if B.screen.version < 5 then
-        return nil, 0, false, 0
+        return nil, 0, false, 0, false
     end
     local picked = if B.screen.version >= 7 then buffer.readu32(b, 0x2C) else 0
     local which = if B.screen.version >= 14 and #words >= 4 then buffer.readu32(b, 0x30) else 0
-    return buffer.readu32(b, 0x28), picked % 0x80000000, picked >= 0x80000000, which
+    local opened = buffer.readu32(b, 0x28)
+    return opened % 0x80000000, picked % 0x80000000, picked >= 0x80000000, which, opened >= 0x80000000
 end
 
 -- What the plugin does with the body: how far forward and to the left the back turns (radians), how far on its way the arm is (0 to 1), which

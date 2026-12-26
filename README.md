@@ -4,7 +4,7 @@ GTA VI single-player mod (VISE script and plugin), for game v1.0.2.1.
 
 ![EatMe](screenshots/cover.png)
 
-**Download:** see [Releases](../../releases) (`EatMe-1.0.0.zip`, with checksums).
+**Download:** see [Releases](../../releases) (`EatMe-1.0.1.zip`, with checksums).
 
 ![The app on the phone](screenshots/app.jpg)
 
@@ -17,6 +17,7 @@ that's really yours.
 
 - The fridges in your safehouses show what you bought, and how many of each. No more paying for your own beer.
 - Fill it with a delivery or your own shopping: bring the box or the bag home, open the fridge, Put Away Groceries.
+- What you take is gone, in the fridge and in the kitchen cupboard. When it's empty, go shopping.
 - The shelves follow: take a beer and there's one less in there. Changed your mind? Put it back.
 - Lucia and Jason share it, and your food is still there after you restart the game.
 
@@ -47,7 +48,7 @@ for this mod.
   * GTA VI v1.0.2.1, played on PC with a runner that loads VISE.
   * VISE with its ViceHook.dll, its Luau runtime (plugins/vise-luau.asi) and its
     script library (scripts/lib/). All of it is in the VISE package. Tested with
-    VISE 0.9.8.
+    VISE 0.9.8 and 1.0.0.
   * Your own copy of the game.
 
 Works on LMB and VODKA, with keyboard and controller. Played on LMB 0.8.1. Feedback
@@ -91,7 +92,7 @@ To change F6: scripts/lib/eatme_keys.luau, then restart the game.
 
 ```
   Delivery           a courier, or instant
-  Prices             30% more than in the shops, the game's prices, or free
+  Prices             30%, 80% or 200% more than in the shops, the game's prices, or free
   Courier rides      scooter, car, or both
   Deals              on or off
   Home fridge        off gives the game's own fridge back
@@ -109,6 +110,11 @@ To change F6: scripts/lib/eatme_keys.luau, then restart the game.
     game has no place for, your bags and your past orders are kept by the mod, in
     scripts/.data/eatme.json: loading an older save does not bring them back.
   * With Home fridge off, no groceries can be ordered.
+  * If your safehouse has a cupboard, chips and bars are in it, drinks are in the
+    fridge. Groceries are always put away at the fridge.
+  * During a mission, the fridge and the cupboard work as in the game.
+  * Homestead (0.3 and later): its fridge shows your food too. Its free drinks only
+    show when you have nothing at home.
 
 
 ## Uninstall
@@ -131,7 +137,7 @@ so there.
   * When an article goes into the shopping bag, the sleeve can look wrong for a
     moment.
   * Some products have no model on the fridge's shelves: they are in its list only.
-  * Mods that change the fridges, or that draw on the phone's screen at the
+  * Other mods that change the fridges, or that draw on the phone's screen at the
     same time, may conflict.
 
 

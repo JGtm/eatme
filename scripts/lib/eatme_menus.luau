@@ -22,7 +22,7 @@ local P = {
 
 local M = { P = P }
 
-M.markup = 1.3 -- delivery apps cost more than the shop: 30% here
+M.markup = { app = 1.3, steep = 1.8, brutal = 3, game = 1, free = 0 } -- delivery apps cost more than the shop: the player says how much (see eatme_settings)
 
 -- The categories, left and right on the first page. A place can be in several.
 M.cats = {

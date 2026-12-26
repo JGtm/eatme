@@ -1,4 +1,4 @@
--- EatMe 1.0.0, food delivery for GTA VI. (c) 2026 Vausito, all rights reserved (see LICENSE.txt).
+-- EatMe 1.0.1, food delivery for GTA VI. (c) 2026 Vausito, all rights reserved (see LICENSE.txt).
 --   The app     take the phone out and open EatMe: places by category, a basket, fees, a courier.
 --               Arrows, Enter (or Space) to pick, Backspace to go back. Left / Right: another category, or fewer / more.
 --               "You", at the top right: the bag, EatMe Whole (no delivery fee), the settings and your past orders.
@@ -25,6 +25,7 @@ local Whole = require("eatme_whole")
 local History = require("eatme_history")
 local Settings = require("eatme_settings")
 local Give = require("eatme_give")
+local Store = require("eatme_store")
 
 local KEY_EAT = "F6" -- or the one written in lib\eatme_keys.luau
 do
@@ -52,7 +53,7 @@ end
 
 -- The places and the dishes --------------------------------------------------------
 
-export type Dish = { name: string, about: string, price: number, shop: number, item: number, gestures: { number }, art: number, key: string, cold: number?, was: string? } -- shop: the game's price; was: its key before
+export type Dish = { name: string, about: string, price: number, shop: number, item: number, gestures: { number }, art: number, key: string, cold: number?, kept: boolean?, was: string? } -- shop: the game's price; was: its key before
 type Place = {
     name: string, cats: { [string]: boolean }, kind: string, line: string, art: number, tint: number, pizza: boolean?, home: boolean?, dishes: { Dish },
     staff: { [string]: string }, spots: { { number } }, far: number, -- metres from you when the app was opened
@@ -94,10 +95,10 @@ end
 
 -- What the settings change here. The rest asks them when it needs to.
 local function set_prices()
-    local how = Settings.get("prices")
+    local markup = Menus.markup[Settings.get("prices")]
     for _, p in ipairs(PLACES) do
         for _, d in ipairs(p.dishes) do
-            d.price = if how == "free" then 0 elseif how == "game" then d.shop else math.floor(d.shop * Menus.markup + 0.5)
+            d.price = math.floor(d.shop * markup + 0.5)
         end
     end
 end
@@ -183,7 +184,12 @@ local function put(key: string, n: number)
 end
 -- One of it goes, or comes back: from the bag, or from the fridge.
 local function count(dish: Dish, n: number)
-    if dish.cold ~= nil then
+    if dish.cold ~= nil and dish.kept then
+        local home = Store.home()
+        if home ~= nil then
+            (if n > 0 then Store.add else Store.use)(home, dish.cold, math.abs(n))
+        end
+    elseif dish.cold ~= nil then
         Crate.cold:put(dish.cold, n)
     else
         put(dish.key, n)
@@ -490,11 +496,33 @@ Grocer.count = function(): number
 end
 -- Picked in the fridge: handed over once the game has shut the door and your hands are free.
 local from_fridge = nil :: { dish: Dish, t: number, free: number }?
+-- What the game keeps at home, taken in a fridge of Homestead: there, no script of the game hands it over.
+local function kept_dish(item: number): Dish?
+    local home = Store.home()
+    local known, other = BY_KEY[string.format("%08X", item)], Goods.kept[item]
+    if home == nil or Store.how_many(home, item) < 1 or (known == nil and other == nil) then
+        log("fridge: %08X cannot be served", item)
+        return nil
+    end
+    return {
+        name = if known ~= nil then known.name else other.name, about = "", price = 0, shop = 0, key = "", cold = item, kept = true,
+        item = if known ~= nil then known.item else other.item, gestures = if known ~= nil then known.gestures else { other.gesture },
+        art = if known ~= nil then known.art else Menus.P.beer,
+    }
+end
 Fridge.serve = function(item: number)
-    local dish = COLD[item]
+    local dish = COLD[item] or kept_dish(item)
     if dish ~= nil then
         from_fridge = { dish = dish, t = 0, free = 0 }
     end
+end
+local function can_have(ped: any, dish: Dish): boolean
+    for _, gesture in ipairs(dish.gestures) do
+        if game("can_start", ped, order_for(dish, gesture)) == true then
+            return true
+        end
+    end
+    return false
 end
 local function tend_fridge(dt: number)
     local f, ped = from_fridge, player()
@@ -502,7 +530,7 @@ local function tend_fridge(dt: number)
         return
     end
     f.t += dt
-    f.free = if game("running", ped, false) == false and game("can_start", ped, order_for(f.dish, f.dish.gestures[1])) == true and not Fridge.leaving()
+    f.free = if game("running", ped, false) == false and can_have(ped, f.dish) and not Fridge.leaving()
         then f.free + dt else 0
     if f.free > 0.3 or f.t > 8 then
         from_fridge = nil
@@ -746,6 +774,24 @@ local page = {
     sure = nil :: string?, jump = false, wallet = 0, bank = 0, money_t = 0,
 }
 
+-- A button counts as let go only after a moment: once we have held it back from the phone, it reads as up until the game's next look at it.
+local awake = 0 -- seconds the page has been read
+do
+    local use = Input.use_game_controls
+    Input.use_game_controls = function(held, block)
+        local slow = {}
+        for action, down in pairs(held) do
+            local last = -math.huge
+            slow[action] = function(): boolean
+                if down() then
+                    last = awake
+                end
+                return awake - last < 0.06
+            end
+        end
+        use(slow, block)
+    end
+end
 G.install({ hooks = { blur = function() return true end } :: any, busy = function(): boolean return page.open end })
 Input.bind("accept", { "RETURN", "SPACE" })
 Input.bind("alt", {})
@@ -753,17 +799,14 @@ Input.bind("extra", {})
 Input.bind("tab_left", {})
 Input.bind("tab_right", {})
 
--- What the phone itself may read while our page covers it. Held back only when the keyboard is used:
--- the page then reads the keys directly, and a pad's buttons are read through these same actions.
+-- What the phone itself may read while our page covers it: held back each tick, after the page has read it. The game puts these actions
+-- at zero for one frame only, then looks at the pad again: the page still sees each press.
 local PHONE_NAV = {
     0x911CB09E, 0x4403F97F, 0xAD7FCC5B, 0x65F9EC5B, 0x43DBF61F, 0x308588E6,
     0x0DC15ADD, 0xB1DA5574, 0x1AF81D9E, 0x82A9B758, 0x37933367, 0x22A3B800,
-    0x6319DB71, 0x05CA7C52, 0xA65EBAB4, 0xDEB34313, 0xC7B5340A, 0x156F7119,
+    0x6319DB71, 0x05CA7C52, 0xA65EBAB4, 0xDEB34313, 0xC7B5340A, 0x156F7119, 0x3B24C470,
 }
 local function hold_phone_back()
-    if Input.device() ~= "keyboard" then
-        return
-    end
     for _, h in ipairs(PHONE_NAV) do
         pcall(vise.native.call, "0xF863094301664992", "i32,u32,b->", 0, h, false)
     end
@@ -1797,6 +1840,7 @@ local function tick(dt: number)
     end
 
     if page.open or page.releasing then
+        awake += dt
         Input.poll(dt)
         if page.open and not phone_open() then
             close_page("the phone was put away")
@@ -1851,6 +1895,6 @@ end)
 
 do
     local _, all = bag_list()
-    log("EatMe 1.0.0 loaded: %d places, %d in the bag, %d in the box, %d in the fridge kept by the mod. %s eats",
+    log("EatMe 1.0.1 loaded: %d places, %d in the bag, %d in the box, %d in the fridge kept by the mod. %s eats",
         #PLACES, all, Crate.count(), Crate.cold:count(), KEY_EAT)
 end

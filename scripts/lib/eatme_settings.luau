@@ -15,6 +15,8 @@ Settings.list = {
     } },
     { key = "prices", name = "Prices", choices = {
         { id = "app", word = "App +30%", about = "Like the real ones, sadly." },
+        { id = "steep", word = "App +80%", about = "Convenience has a price. This one." },
+        { id = "brutal", word = "App +200%", about = "Three times the shop. Learn to cook." },
         { id = "game", word = "Game", about = "What the shop charges. Fees stay." },
         { id = "free", word = "Free", about = "Food and fees. Somebody will be fired." },
     } },

@@ -12,6 +12,7 @@
 // Log: eatme_screen.log.
 #define NOMINMAX
 #include <windows.h>
+#include <intrin.h>
 #undef DrawText
 #include <d3d12.h>
 #include <d2d1.h>
@@ -27,11 +28,12 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "minhook/include/MinHook.h"
 typedef unsigned char u8; typedef unsigned u32; typedef unsigned long long u64;
 
-static const int VERSION = 20;
+static const int VERSION = 26;
 static const u32 PW = 512, PH = 1024, PITCH = PW * 4;
 
 static char g_log[MAX_PATH]; static wchar_t g_art[MAX_PATH]; static SRWLOCK g_lk = SRWLOCK_INIT;
@@ -661,11 +663,13 @@ static u32 bend(const u64* ped, float fore, float side, Reach r) {
 // "this shop's list, paid"; the one of a house says "what is kept at home". When the script sets such a fridge up it first asks for the
 // physics of the furniture: at that moment the sheet is somewhere on its stack and not yet read. We change this one sheet, in memory:
 // what is kept at home, nothing to pay, and what is taken leaves the storage. Any other sheet is only written down in the log.
+// The fridge and the cupboard of a house show what is kept at home by themselves, but nothing ever leaves it: one flag is missing on their
+// sheets, we add it. During a mission ("!" in message 7) and when the fridge is off, they get the game's own sheet back.
 // The game shows a row of the storage by its name alone: the rows are given to the interface by three functions, where we write "x 2".
 // Message 7: one line for each thing at home, "ITEM (hex) TAB how many", then "=ITEM" for a bottle in hand that
 // can go back, or "+words" for a row with these words (the groceries of a box), "*ITEM TAB how many TAB name" for a drink the script keeps
 // itself, one row each; answered at +0x30: the drink of the row that was picked last (0: another row), at +0x28: how many times such a fridge was set up, +0x2C: how many times "Put Back" was picked,
-// and its top bit: the list is open. The one line "-": every fridge is left as the game has it.
+// and its top bit: the list is open. The top bit of +0x28: that last fridge is one of Homestead where we add nothing. The one line "-": every fridge is left as the game has it.
 // Snacks: the game hides from a fridge what has no "keep it cool" tag, and never takes from your home what has the tag of the things that
 // stand there for decoration. It asks for both tags through one function: while a fridge of ours is in use, we answer for what you keep.
 // "Put Back" is one more row, always the last, there while such a bottle is in hand. The game's script knows nothing of it: it only acts
@@ -678,11 +682,20 @@ static const Code C_WORDS = {0x17593B0, 0xABFD9B667F4ECDC5};  // (&result, words
 static const u64 R_WORDS = 0x6501820;  // text {.., +8 kind, +10 kind, +18 what it says}, which has the words at +10 and the name of the text at +28
 struct Sheet { u32 source, more, tag, kind, a, b, price, flags, c; };  // +1A8 to +1C8
 static const Sheet HOTEL = {0xB5CFE799, 0, 0, 0xE960744F, 0, 0, 0x7571C5E1, 0x000B2012, 0x200}, HOME = {0, 0, 0xC2973247, 0xE960744F, 0, 0, 0, 0x00002C83, 0x200},
-                   HOUSE = {0, 0, 0xC2973247, 0xE960744F, 0, 0, 0, 0x00002883, 0x200};  // a house's own, already what is kept at home: only its rows change
+                   HOUSE = {0, 0, 0xC2973247, 0xE960744F, 0, 0, 0, 0x00002883, 0x200},  // a house's own, already what is kept at home
+                   CUPBOARD = {0, 0, 0x2DF9E0BF, 0xE960744F, 0, 0, 0, 0x00002883, 0x400};
+static const u32 LEAVES = 0x400;  // flag: what is taken leaves the storage
+static std::atomic<bool> g_mission{false}, g_cupboard{false};  // a mission is on; the list of a cupboard is open
 static const Fn F_OPEN = {0x044C1310, 0x99E3B31A96BBCDB7}, F_CLEAR = {0x044BD260, 0x868B9264EC2C9BAA}, F_REMOVE = {0x044C2120, 0x88FE6F8BBBDA6E46}, F_CLOSE = {0x044BD8F0, 0x147BAA06E0592E15};  // the list: opened, emptied, one row less, closed
 static const Code C_EVENT = {0x1B96760, 0x045AA609D2BDB0DE}, C_EVENT2 = {0x1B9676C, 0x00362B1FCE0CE94B};  // (all, page, what happened)
 static const u32 W_PAGE = 0x26B62001, W_PICKED = 0xB841988C, W_SELECT = 0x45021B6F, W_BACK = 0x37418674, T_PUTBACK = 0x0E771170;  // the page "prompt_picker", its events, the game's words "Put Back"
 static bool alike(const Sheet& s, const Sheet& w) { return s.source == w.source && s.tag == w.tag && s.kind == w.kind && s.price == w.price && s.flags == w.flags && s.c == w.c; }
+static bool is_cupboard(Sheet s) { s.flags &= ~LEAVES; return alike(s, CUPBOARD); }
+// A home with a cupboard: the snacks are in it, the drinks in the fridge, as the game has it. Without one, all of it is in the fridge.
+// The furniture of a room lies side by side in the memory of the script, 0x200 apart (seen in game): a cupboard next to the fridge tells.
+static std::atomic<bool> g_split{false};
+static bool has_cupboard(u64 d) { for (int i = -8; i <= 8; i++) { Sheet s; if (i && peek((void*)(d + i * 0x200 + 0x1A8), &s, sizeof s) && is_cupboard(s)) return true; } return false; }
+static bool pantry(u32 item) { return item == 0xD1AF50E3 || item == 0xF488EA4B; }  // of what the script keeps itself: Phat Chips, Maize Balls
 static bool put(void* at, u32 v) { SIZE_T n = 0; return WriteProcessMemory(GetCurrentProcess(), at, &v, 4, &n) && n == 4; }
 static std::atomic<bool> g_off{false}; static std::atomic<u32> g_fridges{0}; static std::atomic<DWORD> g_near{0};  // fridges set up; when the last one was, or its last row (0: long ago)
 static SRWLOCK g_homelk = SRWLOCK_INIT; static std::map<u32, int> g_home;
@@ -696,27 +709,103 @@ static std::atomic<int> g_wait{0};  // our row: 1 picked, 2 the list is gone, 3 
 // The rows go away with the list, without a word (seen in game): they are counted from the setting up of the fridge.
 static Handler g_open = 0, g_clear = 0, g_remove = 0, g_close = 0; typedef u64 (*Event)(void*, u32, void*, u64); static Event g_event = 0;
 static Handler g_body = 0, g_row[3] = {};
+// Homestead has fridges of its own: it opens the same list of the game, puts its free drinks in it and waits for the pick, with no script
+// of the game behind. What you keep at home, and our row, come after its own; when one of those is picked, it hears "back" and shuts its
+// door. It asks nobody else, so its list is known by who opens it, then by its first row, a beer in the player's language.
+// Since its 0.3 it has groceries ("Stock the fridge"), kept where the game keeps yours, under names of its own. It counts the
+// rows of its list and drops the list if there is one more. There our list takes the place of its own: yours first, then its three free
+// drinks, which it still serves itself; its other rows never reach the game. It reads the list out of the game's memory with one function
+// of Windows: when it reads this very list, it is told the number of rows it has put in. Only its own way to that function is changed, in
+// memory, and only the number. If it does not work out twice in a row, its list is left alone, and the script is told that such a fridge is open.
+static const wchar_t* g_guest_is = L"homestead.dll";
+static std::atomic<int> g_guest{0};  // 1 its list is open, no row yet; 2 a fridge: our rows are in it; 3 a fridge: our list in place of its own
+static std::atomic<int> g_counts{0};  // 0 not known yet (then we add nothing), 1 being looked at, 2 it counts its rows and is left alone, 3 it does not count, 4 it counts, and our list takes the place of its own
+static std::atomic<bool> g_theirs{false};  // the last fridge that was opened is one where we add nothing
+static bool has_words(HMODULE m, const char* w) {
+    IMAGE_DOS_HEADER d; IMAGE_NT_HEADERS64 h; if (!peek(m, &d, sizeof d) || !peek((u8*)m + d.e_lfanew, &h, sizeof h)) return true;
+    const size_t n = strlen(w), part = 1 << 16; std::string s(part + n, 0);
+    for (size_t at = 0; at < h.OptionalHeader.SizeOfImage; at += part) {
+        SIZE_T got = 0; ReadProcessMemory(GetCurrentProcess(), (u8*)m + at, &s[0], (std::min)(part + n, h.OptionalHeader.SizeOfImage - at), &got);
+        if (std::string_view(s.data(), got).find(w) != std::string_view::npos) return true;
+    }
+    return false;
+}
+static const int FREE = 3; static const u32 L_SIZE = 0x264, L_ID = 0x20, L_ROWS = 0x16C, L_WHERE = 0x258;  // its free drinks; the game's list as it reads it: which one (-1: none yet), rows, where it stands
+static std::atomic<int> g_put{0}, g_first{-1}, g_drinks{0}, g_base{-1}, g_heard{0}, g_misses{0}; static std::atomic<bool> g_alone{false};  // rows it has put in; where its drinks are, how many; what the game counts besides the rows; what it was told; lists dropped at once
+static float g_where[3] = {}; typedef BOOL (WINAPI *Read)(HANDLE, LPCVOID, LPVOID, SIZE_T, SIZE_T*); static Read g_read = 0;
+static void its_number(u8* l) {
+    int id, n; float at[3]; memcpy(&id, l + L_ID, 4); memcpy(&n, l + L_ROWS, 4); memcpy(at, l + L_WHERE, 12);
+    if (id == -1 || memcmp(at, g_where, 12)) return;
+    if (g_base < 0) { const int more = n - g_rows; if (more < 0 || more > 8) { static int lines = 0; if (lines++ < 5) say("fridge: the game counts %d rows, we have %d", n, (int)g_rows); return; } g_base = more; say("fridge: Homestead counts %d rows, there are %d (and %d)", (int)g_put, (int)g_rows, more); }
+    n = g_put + g_base; memcpy(l + L_ROWS, &n, 4);
+}
+static BOOL WINAPI my_read(HANDLE h, LPCVOID from, LPVOID to, SIZE_T n, SIZE_T* got) {
+    const BOOL r = g_read(h, from, to, n, got); if (r && n == L_SIZE && g_guest == 3) its_number((u8*)to); return r;
+}
+static bool listen_reads(HMODULE m) {  // its own entry for this function, found by name
+    IMAGE_DOS_HEADER d; IMAGE_NT_HEADERS64 h; u8* b = (u8*)m; if (!peek(b, &d, sizeof d) || !peek(b + d.e_lfanew, &h, sizeof h)) return false;
+    const u32 at = h.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress; if (!at) return false;
+    for (int i = 0; i < 500; i++) {
+        IMAGE_IMPORT_DESCRIPTOR x; if (!peek(b + at + i * sizeof x, &x, sizeof x) || !x.FirstThunk) return false;
+        for (u32 k = 0; x.OriginalFirstThunk && k < 5000; k++) {
+            u64 t; char w[20] = {}; if (!peek(b + x.OriginalFirstThunk + k * 8, &t, 8) || !t) break;
+            if (t >> 63 || !peek(b + t + 2, w, 18) || strcmp(w, "ReadProcessMemory")) continue;
+            u64* slot = (u64*)(b + x.FirstThunk + k * 8); u64 now; if (!peek(slot, &now, 8) || !now) return false;
+            if (now == (u64)&my_read) return true;
+            DWORD old; if (!VirtualProtect(slot, 8, PAGE_READWRITE, &old)) return false;
+            g_read = (Read)now; InterlockedExchange64((LONG64*)slot, (LONG64)&my_read); VirtualProtect(slot, 8, old, &old); return true;
+        }
+    }
+    return false;
+}
+static void look_at_guest() {  // once, away from the game's own thread: it is a big file
+    if (g_counts) return;
+    HMODULE m = GetModuleHandleW(g_guest_is); if (!m) return;
+    g_counts = 1; HANDLE t = CreateThread(0, 0, [](LPVOID p) -> DWORD { const bool c = has_words((HMODULE)p, "Stock the fridge"), ours = c && listen_reads((HMODULE)p); g_counts = ours ? 4 : c ? 2 : 3; say(ours ? "fridge: Homestead is here, our list takes the place of its own" : c ? "fridge: Homestead is here, it has your groceries by itself" : "fridge: Homestead is here, an older one: we add your groceries to its list"); return 0; }, m, 0, 0);
+    if (t) CloseHandle(t); else g_counts = 0;
+}
+static std::map<u32, std::string> g_names;  // of what is at home, told by the script, under g_homelk
+static bool from_guest(void* back) {
+    HMODULE m = 0; wchar_t p[MAX_PATH]; if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)back, &m)) return false;
+    const DWORD n = GetModuleFileNameW(m, p, MAX_PATH); if (!n || n >= MAX_PATH) return false;
+    const wchar_t* s = wcsrchr(p, L'\\'); return !_wcsicmp(s ? s + 1 : p, g_guest_is);
+}
+static bool is_beer(const char* w) {
+    static const char* const all[] = {u8"Beer", u8"Bière", u8"Bier", u8"Birra", u8"Cerveza", u8"Cerveja", u8"Piwo", u8"Пиво", u8"ビール", u8"맥주", u8"啤酒"};
+    for (const char* b : all) if (!strcmp(w, b)) return true;
+    return false;
+}
 
 static void sheet(u64 cells) {  // cells: where the arguments are, above the caller's own on the same stack
     static int lines = 0; u64 st[256];
     if ((cells & 7) || !peek((void*)(cells - sizeof st), st, sizeof st)) return;
     for (int i = 255; i >= 0; i--) {
         u64 d; Sheet s; if ((st[i] & 7) || st[i] < 0x10000 || st[i] >> 47 || !peek((void*)(st[i] + 8), &d, 8) || (d & 7) || d < 0x10000 || d >> 47 || !peek((void*)(d + 0x1A8), &s, sizeof s) || s.kind != HOTEL.kind) continue;
-        const bool hotel = alike(s, HOTEL), house = alike(s, HOUSE), ours = house || alike(s, HOME); u64 h[2] = {}; peek((void*)d, h, 16);
-        if (lines < 60) { lines++; say("fridge: sheet %llX, %d cells down, starts %llX %llX: source %08X tag %08X price %08X flags %08X%s", d, 256 - i, h[0], h[1], s.source, s.tag, s.price, s.flags, hotel ? ", the hotel's" : house ? ", a house's" : ours ? ", already ours" : ", left alone"); }
+        const bool hotel = alike(s, HOTEL), house = alike(s, HOUSE), cupboard = is_cupboard(s), ours = house || cupboard || alike(s, HOME); u64 h[2] = {}; peek((void*)d, h, 16);
+        if (lines < 60) { lines++; say("fridge: sheet %llX, %d cells down, starts %llX %llX: source %08X tag %08X price %08X flags %08X%s", d, 256 - i, h[0], h[1], s.source, s.tag, s.price, s.flags, hotel ? ", the hotel's" : house ? ", a house's" : cupboard ? ", a cupboard" : ours ? ", already ours" : ", left alone"); }
         if (!hotel && !ours) return;
-        static std::set<u64> ours_once;  // sheets changed here: the script keeps them as long as the room is there (seen in game)
+        static std::map<u64, bool> ours_once;  // sheets changed here, true: a house's; the script keeps them as long as the room is there (seen in game)
+        const auto it = ours_once.find(d); const bool changed = it != ours_once.end() && s.flags == HOME.flags, home = changed && it->second;
+        if (home && (g_off || g_mission)) {
+            if (put((void*)(d + 0x1C4), HOUSE.flags)) { ours_once.erase(it); say(g_off ? "fridge: turned off, the house's again" : "fridge: a mission is on, the house's again"); }
+        } else if (s.flags == HOUSE.flags && !g_off && !g_mission) {
+            const bool ok = put((void*)(d + 0x1C4), HOUSE.flags | LEAVES); if (ok) ours_once[d] = true;
+            say(ok ? "fridge: what is taken now leaves this home" : "fridge: the house's sheet cannot be written, nothing leaves it");
+        }
         if (g_off) {
-            if (!ours_once.count(d) || !alike(s, HOME)) { say("fridge: turned off, left as it is"); return; }
+            if (!changed || home) { say("fridge: turned off, left as it is"); return; }
             const bool ok = put((void*)(d + 0x1A8), HOTEL.source) && put((void*)(d + 0x1B0), HOTEL.tag) && put((void*)(d + 0x1C0), HOTEL.price) && put((void*)(d + 0x1C4), HOTEL.flags);
             if (ok) ours_once.erase(d); say(ok ? "fridge: turned off, the hotel's again" : "fridge: turned off, but the sheet cannot be written"); return;
         }
         if (hotel) {
             const bool ok = put((void*)(d + 0x1C4), HOME.flags) && put((void*)(d + 0x1A8), 0) && put((void*)(d + 0x1B0), HOME.tag) && put((void*)(d + 0x1C0), 0);
             if (!ok) { put((void*)(d + 0x1A8), HOTEL.source); put((void*)(d + 0x1B0), 0); put((void*)(d + 0x1C0), HOTEL.price); put((void*)(d + 0x1C4), HOTEL.flags); }  // all of it, or nothing
-            say(ok ? "fridge: now shows what is kept at home" : "fridge: the sheet cannot be written, it stays the hotel's"); if (!ok) return; ours_once.insert(d);
+            say(ok ? "fridge: now shows what is kept at home" : "fridge: the sheet cannot be written, it stays the hotel's"); if (!ok) return; ours_once[d] = false;
         }
-        g_fridges++; g_rows = 0; g_ours = -1; g_shown = false; g_sheet = true; g_wait = 0; g_near = GetTickCount() | 1; g_taking = GetTickCount() | 1; listen_body(); return;
+        g_rows = 0; g_ours = -1; g_shown = false; g_sheet = true; g_cupboard = cupboard; g_wait = 0; g_near = GetTickCount() | 1; g_taking = GetTickCount() | 1;
+        if (cupboard) return;  // the script only knows fridges: not counted
+        { const auto was = ours_once.find(d); const bool split = (house || (was != ours_once.end() && was->second)) && has_cupboard(d); if (g_split.exchange(split) != split) say(split ? "fridge: this home has a cupboard, the snacks are in it" : "fridge: no cupboard here, all of it is in the fridge"); }
+        g_theirs = false; g_fridges++; listen_body(); return;
     }
 }
 static void my_body(void* ctx) {
@@ -774,64 +863,104 @@ static bool one_more(const std::string& line, u32 what) {
 static void add_ours() {
     if (g_ours >= 0) return;
     AcquireSRWLockShared(&g_homelk); const std::vector<Cold> cold = g_cold; ReleaseSRWLockShared(&g_homelk);
-    for (const Cold& c : cold) { const std::string& own = name_of(c.item); if (!one_more((own == "\n" ? c.name : own) + " x" + std::to_string(c.n), c.item)) return; }
+    if (g_guest >= 2) {  // the game's own fridges show these by themselves
+        AcquireSRWLockShared(&g_homelk); const std::map<u32, int> home = g_home; const std::map<u32, std::string> names = g_names; ReleaseSRWLockShared(&g_homelk);
+        for (auto& h : home) { std::string w = name_of(h.first); if (w == "\n") { auto it = names.find(h.first); if (it == names.end()) continue; w = it->second; } if (!one_more(w + " x" + std::to_string(h.second), h.first)) return; }
+    }
+    const bool cupboard = g_cupboard && !g_guest;
+    for (const Cold& c : cold) { if (!g_guest && (cupboard || g_split) && pantry(c.item) != cupboard) continue; const std::string& own = name_of(c.item); if (!one_more((own == "\n" ? c.name : own) + " x" + std::to_string(c.n), c.item)) return; }
+    if (cupboard) return;  // things are put away at the fridge
     const u32 item = g_hold; std::string line = our_line(); if (!item && line.empty()) return;
     const std::string &back = name_of(T_PUTBACK); if (item) { const std::string& what = name_of(item); if (what == "\n") return; line = (back == "\n" ? std::string("Put Back") : back) + " " + what; }  // the game has these words, but not always loaded here (seen in game)
     one_more(line, 0);
 }
 static void drop_ours() {
     const int at = g_ours.exchange(-1); if (at < 0) return;
-    for (int i = (int)g_own.size() - 1; i >= 0; i--) { u64 a[1] = {(u32)(at + i)}; if (ask_list(g_remove, a)) g_rows--; }
+    for (int i = (int)g_own.size() - 1; i >= 0; i--) { u64 a[1] = {(u32)(at + i)}; if (ask_list(g_remove, a)) { g_rows--; if (g_guest == 3 && at < g_first) g_first--; } }
     g_own.clear();
 }
+// Homestead writes a text its own way: its words can be at another place of the inner part than the game's.
+static bool first_is_beer(void* ctx) {
+    u64 cells, text, o[4], e[3]; if (!real_call(ctx, &cells) || !peek((void*)cells, &text, 8) || !text || !peek((void*)text, o, 32) || !o[3]) return false;
+    char w[24] = {};
+    for (int i = 0; i < 3; i++) {
+        if (!peek((void*)(o[3] + i * 8), &e[i], 8) || e[i] < 0x10000 || e[i] >> 47) continue;
+        int n = 0; while (n < 23 && peek((void*)(e[i] + n), w + n, 1) && w[n]) n++;
+        w[n] = 0; if (n < 23 && is_beer(w)) return true;
+    }
+    return false;
+}
 template <int I> static void my_row(void* ctx) {
-    const bool more = I < 2 && real_call(ctx); if (more) drop_ours();  // ours stays the last: the script counts its own from 0
-    row(ctx); g_row[I](ctx); if (more) { g_rows++; if (g_shown) add_ours(); }
+    const bool more = I < 2 && real_call(ctx);
+    if (more && g_guest == 1 && g_counts == 4 && first_is_beer(ctx)) {
+        g_guest = 3; g_put = 0; g_first = -1; g_drinks = 0; g_base = -1; g_heard = 0; g_shown = true; g_theirs = false; g_fridges++; say("fridge: Homestead's, our list in place of its own");
+        add_ours();  // its free drinks never run out: they are only left to those who have nothing at home
+        g_alone = std::any_of(g_own.begin(), g_own.end(), [](u32 item) { return item != 0; });
+    }
+    if (more && g_guest == 3 && from_guest(_ReturnAddress())) {
+        if (g_put++ >= FREE || g_alone) return;  // it asks for no answer
+        if (g_first < 0) g_first = (int)g_rows;
+        g_row[I](ctx); g_rows++; g_drinks++; return;
+    }
+    if (more) drop_ours();  // ours stays the last: the script counts its own from 0
+    if (more && g_guest == 1) {
+        const bool beer = first_is_beer(ctx), add = g_counts == 3; g_guest = beer && add ? 2 : 0; if (beer) { g_shown = add; g_theirs = !add; g_fridges++; }
+        say(beer && !add ? "fridge: Homestead's, its own list is left as it is" : beer ? "fridge: Homestead's, what is kept at home comes after its drinks" : "list: Homestead's, not a fridge we know");
+    }
+    if (!g_guest) row(ctx); g_row[I](ctx); if (more) { g_rows++; if (g_shown) add_ours(); }
 }
 static void my_clear(void* ctx) { if (real_call(ctx)) { g_rows = 0; g_ours = -1; } g_clear(ctx); }
 static void my_remove(void* ctx) {
     u64 cells; u32 at; if (real_call(ctx, &cells) && peek((void*)cells, &at, 4) && (int)at >= 0 && (int)at < g_rows) { g_rows--; if ((int)at < g_ours) g_ours--; else if (g_ours >= 0 && at - g_ours < g_own.size()) { g_own.erase(g_own.begin() + (at - g_ours)); if (g_own.empty()) g_ours = -1; } }
     g_remove(ctx);
 }
-static void my_open(void* ctx) { if (real_call(ctx)) { drop_ours(); g_shown = g_sheet.exchange(false); if (g_shown && g_rows > 0) add_ours(); } g_open(ctx); }
+static void my_open(void* ctx) { if (real_call(ctx)) { drop_ours(); g_shown = g_sheet.exchange(false); g_guest = !g_shown && !g_off && from_guest(_ReturnAddress()) ? 1 : 0; if (g_guest) { g_rows = 0; g_ours = -1; g_wait = 0; u64 cells; if (real_call(ctx, &cells)) peek((void*)cells, g_where, 12); } if (g_shown && g_rows > 0) add_ours(); } g_open(ctx); }
 // Our row is picked: the script is not told "back" at once, or it shuts the door while the arm is still on its way (seen in game). What
 // happened is kept, the list goes away as when a bottle is taken, and the script hears "back" once the bottle is on its shelf (message 8, 2).
 struct Late { void* all; u32 e[6]; }; static Late g_late = {};
 static std::atomic<DWORD> g_waitat{0}; static int g_said = 0; static const DWORD LONGEST = 15000;
 static u64 tell_event(void* all, void* e) { __try { return g_event(all, W_PAGE, e, 0); } __except (EXCEPTION_EXECUTE_HANDLER) { return 99; } }
-static void shut_list() { if (g_wait != 1) return; g_wait = 2; drop_ours(); g_shown = false; g_rows = 0; u64 a[1] = {}; if (!ask_list(g_close, a)) say("fridge: its list would not close"); }
+static void shut_list() { if (g_wait != 1) return; g_wait = 2; if (g_guest != 3 || !g_alone) drop_ours(); /* else the list would be empty */ g_shown = false; if (g_guest) return; /* without its list, it would shut the door at once */ g_rows = 0; u64 a[1] = {}; if (!ask_list(g_close, a)) say("fridge: its list would not close"); }
 static u32 send_back() {  // 0 nobody waits, 1 said, 2 the script shuts the fridge, 3 it does not listen
     const int w = g_wait; if (!w) return 0;
     if (w == 3 && GetTickCount() - g_waitat < 300) return 1;
     if (w == 3 && g_said >= 3) { g_wait = 0; say("fridge: the script does not listen"); return 3; }
-    shut_list(); if (w != 3) g_said = 0; g_said++; g_waitat = GetTickCount(); g_wait = 3; Late l = g_late; const u64 r = tell_event(l.all, l.e);
+    shut_list(); if (w != 3) g_said = 0; g_said++; g_waitat = GetTickCount(); g_wait = 3; Late l = g_late; if (g_guest) l.e[1] = 1; /* the row Homestead expects with "back" */ const u64 r = tell_event(l.all, l.e);
     say("fridge: told \"back\" to the script (%llu)%s", r, g_wait ? "" : ", it shuts the fridge"); return g_wait ? 1 : 2;
 }
-static void my_close(void* ctx) { if (real_call(ctx)) { drop_ours(); g_shown = false; g_rows = 0; g_wait = 0; } g_close(ctx); }
+static void my_close(void* ctx) { if (real_call(ctx)) {
+        if (g_guest == 3 && from_guest(_ReturnAddress())) { if (g_heard || g_wait) g_misses = 0; else if (++g_misses >= 2) { g_counts = 2; say("fridge: Homestead does not take our list, it keeps its own"); } else say("fridge: Homestead shut its list by itself"); }
+        drop_ours(); g_shown = false; g_cupboard = false; g_rows = 0; g_wait = 0; g_guest = 0; } g_close(ctx); }
 static u64 my_event(void* all, u32 page, void* what, u64 more) {
     struct { u32 name; int row; u32 how; u32 rest[3]; } e;  // rows count from 2
     if (page != W_PAGE || !peek(what, &e, sizeof e)) return g_event(all, page, what, more);
-    if (g_shown || g_wait) g_taking = GetTickCount() | 1;
+    if (g_shown || g_wait || g_cupboard) g_taking = GetTickCount() | 1;
     static std::atomic<int> lines{0}; if ((e.name == W_PICKED || g_ours >= 0) && lines < 60) { lines++; say("list: event %08X, row %d, %08X; %d rows, ours %d, waiting %d", e.name, e.row - 2, e.how, (int)g_rows, (int)g_ours, (int)g_wait); }
     if (g_wait == 1 || g_wait == 2) {  // the arm is on its way: only the player's own "back" goes through
         if (GetTickCount() - g_waitat < LONGEST && !(e.name == W_PICKED && e.how == W_BACK)) return 2;
         g_wait = 0;
     }
-    if (e.name != W_PICKED || e.how != W_SELECT || g_ours < 0 || (u32)(e.row - 2 - g_ours) >= g_own.size()) return g_event(all, page, what, more);
+    if (e.name != W_PICKED || e.how != W_SELECT || g_ours < 0 || (u32)(e.row - 2 - g_ours) >= g_own.size()) {
+        if (g_guest != 3) return g_event(all, page, what, more);
+        if (e.name == W_PICKED) g_heard = 1;
+        if (e.row >= 2) { const int its = e.row - 2 - g_first; e.row = its >= 0 && its < g_drinks ? its + 2 : 2; }  // its drinks have the numbers it knows; over a row of ours, any of them
+        return g_event(all, page, &e, more);
+    }
     e.how = W_BACK; const u32 drink = g_own[e.row - 2 - g_ours];
-    if (!drink) { const u32 held = g_hold.exchange(0); const bool said = our_line(""); if (!held && !said) return g_event(all, page, &e, more); }
+    if (!drink) { const u32 held = g_hold.exchange(0); const bool said = our_line(""); if (g_guest && !held && !said) e.row = 1; if (!held && !said) return g_event(all, page, &e, more); }
     g_drink = drink;
     g_late.all = all; memcpy(g_late.e, &e, sizeof e); g_waitat = GetTickCount(); g_wait = 1; g_backs++; say("fridge: our row picked (%08X)", drink); return 2;  // 2: what the game's own script answers
 }
 static void at_home(const char* s, u32 n) {
-    g_off = n == 1 && *s == '-';
-    std::map<u32, int> m; const std::string t(s, n); u32 hold = 0; std::string line; std::vector<Cold> cold;
-    for (size_t i = 0; i < t.size();) { size_t e = t.find('\n', i); if (e == std::string::npos) e = t.size(); u32 k; int q; if (t[i] == '=' && sscanf(t.substr(i + 1, 8).c_str(), "%x", &k) == 1) hold = k; else if (t[i] == '+') line = t.substr(i + 1, (std::min)(e - i - 1, (size_t)100)); else if (t[i] == '*') { const std::string l = t.substr(i + 1, (std::min)(e - i - 1, (size_t)100)); const size_t two = l.find('\t', 9); if (sscanf(l.c_str(), "%8x\t%d", &k, &q) == 2 && k && q > 0 && two != std::string::npos && cold.size() < 12) cold.push_back({k, q, l.substr(two + 1)}); }
-        else if (sscanf(t.substr(i, e - i).c_str(), "%x\t%d", &k, &q) == 2 && q > 0) m[k] = q; i = e + 1; }
-    AcquireSRWLockExclusive(&g_homelk); g_home.swap(m); const bool colder = !(g_cold == cold); g_cold.swap(cold); ReleaseSRWLockExclusive(&g_homelk);
-    shut_list();
+    g_off = n == 1 && *s == '-'; look_at_guest(); bool mission = false;
+    std::map<u32, int> m; std::map<u32, std::string> names; const std::string t(s, n); u32 hold = 0; std::string line; std::vector<Cold> cold;
+    for (size_t i = 0; i < t.size();) { size_t e = t.find('\n', i); if (e == std::string::npos) e = t.size(); u32 k; int q; if (t[i] == '=' && sscanf(t.substr(i + 1, 8).c_str(), "%x", &k) == 1) hold = k; else if (t[i] == '!') mission = true; else if (t[i] == '+') line = t.substr(i + 1, (std::min)(e - i - 1, (size_t)100)); else if (t[i] == '*') { const std::string l = t.substr(i + 1, (std::min)(e - i - 1, (size_t)100)); const size_t two = l.find('\t', 9); if (sscanf(l.c_str(), "%8x\t%d", &k, &q) == 2 && k && q > 0 && two != std::string::npos && cold.size() < 12) cold.push_back({k, q, l.substr(two + 1)}); }
+        else if (sscanf(t.substr(i, e - i).c_str(), "%x\t%d", &k, &q) == 2 && q > 0) { m[k] = q; const std::string l = t.substr(i, (std::min)(e - i, (size_t)100)); const size_t two = l.find('\t', 9); if (two != std::string::npos && two + 1 < l.size()) names[k] = l.substr(two + 1); } i = e + 1; }
+    AcquireSRWLockExclusive(&g_homelk); const bool colder = !(g_cold == cold) || (g_guest >= 2 && g_home != m); g_home.swap(m); g_names.swap(names); g_cold.swap(cold); ReleaseSRWLockExclusive(&g_homelk);
+    const bool nothing = [&] { AcquireSRWLockShared(&g_homelk); const bool r = g_home.empty() && g_cold.empty(); ReleaseSRWLockShared(&g_homelk); return r; }();
+    g_mission = mission; shut_list();
     if (hold) line.clear();
-    const bool other = our_line(line); if (g_hold.exchange(hold) != hold || other || colder || (!hold && line.empty() && g_ours >= 0 && !g_own.empty() && !g_own.back())) { drop_ours(); if (g_shown) add_ours(); }  // the open list follows the hand
+    const bool other = our_line(line); if (g_hold.exchange(hold) != hold || other || colder || (!hold && line.empty() && g_ours >= 0 && !g_own.empty() && !g_own.back())) { if (g_guest == 3 && g_alone && (!g_shown || nothing)) return; drop_ours(); if (g_shown) add_ours(); }  // the open list follows the hand
 }
 // ---- what a fridge shows, and what it gives away ----
 static const Fn F_TAG = {0x03E8CA90, 0xA52A97A900A04A9F};  // (item, tag, 0): has it this tag?
@@ -841,7 +970,7 @@ static Handler g_tag = 0;
 static void my_tag(void* ctx) {
     const DWORD t = g_taking; u64 cells, back; u32 item = 0, tag = 0;
     bool ours = t && (int)(GetTickCount() - t) < 20000 && real_call(ctx, &cells) && peek((void*)(cells + 8), &tag, 4) && (tag == T_COOL || tag == T_STAYS) && peek((void*)cells, &item, 4);
-    if (ours && tag == T_COOL) ours = std::find(std::begin(SNACKS), std::end(SNACKS), item) != std::end(SNACKS);
+    if (ours && tag == T_COOL) ours = (!g_split || item == 0xB34B51F9) && std::find(std::begin(SNACKS), std::end(SNACKS), item) != std::end(SNACKS);
     if (ours) { AcquireSRWLockShared(&g_homelk); ours = g_home.count(item) != 0; ReleaseSRWLockShared(&g_homelk); }
     g_tag(ctx);
     if (!ours || !peek((u8*)ctx + 8, &back, 8) || !back) return;
@@ -878,7 +1007,7 @@ static bool take(u8* p) {
     else if (what == 4 && n == 0x50) road(p);
     else if (what == 5 && n == 0x14) item(p);
     else if (what == 6 && n == 0x2C) store(p);
-    else if (what == 7 && n < 8000) { at_home((const char*)p + 0x30, n); const u32 f[2] = {g_fridges, g_backs | (g_shown ? 0x80000000u : 0)}; memcpy(p + 0x28, f, 8); if (n >= 4) { const u32 d = g_drink; memcpy(p + 0x30, &d, 4); } }
+    else if (what == 7 && n < 8000) { at_home((const char*)p + 0x30, n); const u32 f[2] = {g_fridges | (g_theirs ? 0x80000000u : 0), g_backs | (g_shown ? 0x80000000u : 0)}; memcpy(p + 0x28, f, 8); if (n >= 4) { const u32 d = g_drink; memcpy(p + 0x30, &d, 4); } }
     else if (what == 8 && n == 0x50) {
         u32 how; float v[3]; Reach r; memcpy(&how, p + 0x30, 4); memcpy(v, p + 0x34, 12); alignas(16) u64 ped[2]; memcpy(ped, p + 0x40, 16); r.k = v[2]; memcpy(&r.arm, p + 0x58, 28); memcpy(&r.fx, p + 0x78, 8);
         if (how == 1) listen_body();  // asked for in a store, no fridge set up yet

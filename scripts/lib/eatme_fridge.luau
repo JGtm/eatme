@@ -1,5 +1,7 @@
 -- EatMe: the fridge. The game's own one at the hotel now shows what you keep at home: eatme_screen.asi changes its sheet when the
--- game sets it up, and writes "x 2" after each name. Here: what is at home is told to the plugin.
+-- game sets it up, and writes "x 2" after each name. In the fridges of Homestead (0.2) it adds what you have as rows of its own; the later ones show
+-- what the game keeps at home by themselves, and only your groceries are put in when you open them.
+-- Here: what is at home is told to the plugin.
 
 local B = require("eatme_base")
 local Store = require("eatme_store")
@@ -246,6 +248,22 @@ local function groceries(): string?
     return if n > 0 then string.format("Put Away Groceries x%d", n) else nil
 end
 
+-- All that is at hand goes in, one kind after the other.
+local function put_away()
+    log("groceries: %d things to put away", at_hand())
+    local list = {}
+    for _, lot in Fridge.lots() do
+        for _, line in lot:list() do
+            for from = 0, line.n - 1, AT_ONCE do
+                table.insert(list, { item = line.item, n = math.min(AT_ONCE, line.n - from), from = line.from })
+            end
+        end
+    end
+    local s: Stock = { list = list, i = 0, t = 0, all = 0, moved = 0, item = 0, n = 0, was = 0, step = "", arm = false, there = false }
+    now.stock = s
+    next_kind(s)
+end
+
 -- The plugin hears what is at home and in hand, and answers what happened at the fridge.
 local function tell()
     local words = now.words
@@ -255,15 +273,22 @@ local function tell()
     local held = if now.want == nil then Back.ready() else nil
     local opener = held ~= nil and held.left ~= nil
     local row = if opener then string.format("Put Back Open Pack x%d", (held :: any).left) elseif held == nil and now.want == nil then groceries() else nil
-    local opened, picked, list, which = B.at_home(words, if held ~= nil and not opener then held.item else nil, row)
+    if game("mission") == true then -- the fridge of a house is then the game's: nothing leaves it
+        words ..= if words == "" then "!" else "\n!"
+    end
+    local opened, picked, list, which, theirs = B.at_home(words, if held ~= nil and not opener then held.item else nil, row)
     if opened == nil then
         return
     end
     if now.opened ~= nil and opened > now.opened then
-        local _, kinds = string.gsub(words, "%x\t", "")
+        local _, kinds = string.gsub(words, "%x\t%d", "")
         log("fridge: opened, %d kinds of things in it", kinds)
-        now.open = true
+        now.open = not theirs
         local _, _, why = Fridge.lots()
+        if theirs and groceries() ~= nil then -- Homestead shows what the game keeps at home, but has no row for this: done at once
+            log("fridge: Homestead's own list, the groceries go in by themselves")
+            put_away()
+        end
         if at_hand() == 0 and why ~= nil then
             notice(if why == "trunk" then "Your groceries are in the trunk." else "Your groceries are not here. Bring them to the fridge.")
         end
@@ -280,17 +305,7 @@ local function tell()
     elseif put and held == nil and row ~= nil then
         log("fridge: groceries picked, %d things", at_hand())
         Back.picked(STOCK_LATEST)
-        local list = {}
-        for _, lot in Fridge.lots() do
-            for _, line in lot:list() do
-                for from = 0, line.n - 1, AT_ONCE do
-                    table.insert(list, { item = line.item, n = math.min(AT_ONCE, line.n - from), from = line.from })
-                end
-            end
-        end
-        local s: Stock = { list = list, i = 0, t = 0, all = 0, moved = 0, item = 0, n = 0, was = 0, step = "", arm = false, there = false }
-        now.stock = s
-        next_kind(s)
+        put_away()
     elseif put then
         Back.picked()
         log('fridge: "Put Back" picked%s', if held ~= nil then "" else ", but nothing in hand can go back")
@@ -374,7 +389,7 @@ function Fridge.tick(dt: number)
     -- the plugin needs the numbers before the fridge is opened
     local lines = {}
     for _, item in order do
-        table.insert(lines, string.format("%08X\t%d", item, total[item]))
+        table.insert(lines, string.format("%08X\t%d", item, total[item]) .. (if Goods.names[item] ~= nil then "\t" .. Goods.names[item] else ""))
     end
     for _, line in Crate.cold:list() do
         local cold = Goods.cold[line.item]

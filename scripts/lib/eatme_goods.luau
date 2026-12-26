@@ -8,7 +8,8 @@ local CHIPS, BAR, CAN, BOTTLE, BEER, APPLE, GLASS = 0xB8DE0169, 0x208050A0, 0x1B
 export type Good = { name: string, home: number, n: number, dish: string? } -- dish: to eat, not for the fridge
 export type Cold = { name: string, item: number, gesture: number, art: string }
 local Goods = { of = {} :: { [number]: Good }, by_model = {} :: { [number]: number }, snacks = {} :: { any }, cold = {} :: { [number]: Cold },
-    cold_of = {} :: { [number]: number }, packs = {} :: { [number]: number }, snack_homes = {} :: { number } }
+    cold_of = {} :: { [number]: number }, packs = {} :: { [number]: number }, snack_homes = {} :: { number },
+    names = {} :: { [number]: string }, kept = {} :: { [number]: { name: string, item: number, gesture: number } } } -- of what the game keeps at home; how to have one there and then
 
 local HOME = {
     { "Sprunk", 0x3F9C09B6, 1, { 0x65136655, 0xAA9A3D95 } },
@@ -106,6 +107,19 @@ for _, r in Goods.snacks do
     table.insert(Goods.snack_homes, r[5])
 end
 table.insert(Goods.snack_homes, 0xB34B51F9) -- the sandwich
+
+for _, r in HOME :: { any } do
+    if Goods.cold[r[2]] == nil and Goods.names[r[2]] == nil then
+        Goods.names[r[2]] = r[1]
+    end
+end
+for _, r in Goods.snacks do
+    Goods.names[r[5]] = r[1]
+    Goods.kept[r[5]] = { name = r[1], item = r[2], gesture = r[3] }
+end
+for _, home in { 0x367DE062, 0x1B00D542 } do -- Patriot and Logger, which no place of the app sells
+    Goods.kept[home] = { name = Goods.names[home], item = home, gesture = BEER }
+end
 
 -- What stands on the shelf (the low half of its model), should the game not say which item it is.
 Goods.by_model = {
