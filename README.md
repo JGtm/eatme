@@ -1,0 +1,147 @@
+# EatMe
+
+GTA VI single-player mod (VISE script and plugin), for game v1.0.2.1.
+
+![EatMe](screenshots/cover.png)
+
+**Download:** see [Releases](../../releases) (`EatMe-1.0.0.zip`, with checksums).
+
+![The app on the phone](screenshots/app.jpg)
+
+![A courier with your order](screenshots/courier.jpg)
+
+![The fridge at home](screenshots/fridge.jpg)
+
+Get hungry, take your phone out, order. EatMe is a food delivery app on the game's
+own phone:
+
+  * 24 places of the game, 176 dishes and drinks: pizza, burgers, tacos, seafood,
+    sweets, cocktails, groceries. Closest first, by category.
+  * A basket, a delivery fee, a service fee, and a fee for the other fees. You pay
+    at the door, from your wallet or from BuckMe.
+  * A real courier, on a scooter or in a car, who drives from the restaurant's side
+    of town, finds you and hands you the bag. You can follow them on the map.
+  * The bag is a real object of the game: hold it, put it down, stow it in a trunk.
+    What you eat or drink uses the game's own animations and does what it does in
+    the game.
+  * Groceries come in a box, for your fridge. Or do your own shopping: "Take a Bag"
+    at the till of a store, and what you pay for on the shelves goes in it.
+  * The fridges in your safehouses show what you really have at home, with how many.
+    Take a beer, put it back.
+  * Deals now and then, past orders you can order again, and EatMe Whole, the
+    subscription that only removes one of the fees.
+
+Everything happens in memory while the game runs. No game file is modified, and this
+download contains no game files, code or assets. The pictures of the app were drawn
+for this mod.
+
+
+## Requirements
+  * GTA VI v1.0.2.1, played on PC with a runner that loads VISE.
+  * VISE with its ViceHook.dll, its Luau runtime (plugins/vise-luau.asi) and its
+    script library (scripts/lib/). All of it is in the VISE package. Tested with
+    VISE 0.9.8.
+  * Your own copy of the game.
+
+Works on LMB and VODKA, with keyboard and controller. Played on LMB 0.8.1. Feedback
+welcome.
+
+
+## Install
+Easy way:
+
+1. Close the game and extract the whole zip anywhere.
+
+2. Double-click Install.cmd. It looks for your LMB and VODKA installs (and other
+   VISE runners), shows which ones have VISE, and installs where you choose.
+   If yours is not listed, pick [B] and select the folder that contains
+   vise_core.dll (LMB: the bin folder; VODKA: the vodka.exe folder).
+   The installer is a plain PowerShell script (installer/install.ps1): it only
+   copies the mod's files. On update it keeps your key.
+
+By hand:
+
+1. Close the game.
+
+2. Find your VISE folder: the one that contains vise_core.dll and plugins/.
+
+3. Copy the "plugins" and "scripts" folders from the zip into it.
+
+
+## How to use
+  * Take your phone out and open EatMe. It may be on the second page of the phone.
+    Arrows to move, Enter to pick, Backspace to go back.
+  * When the courier is at your side, use the prompt to take your order and pay.
+  * F6 eats the next thing of your bag, or pick one in the app: You, Your bag.
+    Shift+F6 throws away what you are eating.
+  * Groceries: stand by your fridge with the box or the bag, open the fridge and
+    pick "Put Away Groceries".
+
+To change F6: scripts/lib/eatme_keys.luau, then restart the game.
+
+
+## Settings (in the app: You, Settings)
+
+```
+  Delivery           a courier, or instant
+  Prices             30% more than in the shops, the game's prices, or free
+  Courier rides      scooter, car, or both
+  Deals              on or off
+  Home fridge        off gives the game's own fridge back
+  Grocery shopping   off: stores work as without the mod
+  Bags and orders    clears everything on the way or in your bags. Use it if
+                     loading an older save left things behind.
+  Fridge stock       empties your fridge for good
+```
+
+## Good to know
+  * The kitchen waits while you are in a mission, chased, fighting, driving or
+    swimming.
+  * Couriers do not take the elevator: they wait for you downstairs.
+  * What is in your fridge is kept in your save by the game. A few products the
+    game has no place for, your bags and your past orders are kept by the mod, in
+    scripts/.data/eatme.json: loading an older save does not bring them back.
+  * With Home fridge off, no groceries can be ordered.
+
+
+## Uninstall
+Turn Home fridge off, save, close the game, run Install.cmd, pick your install and
+choose [R]emove. Or delete by hand plugins/eatme_screen.asi, scripts/eatme.luau,
+scripts/eatme/ and every file starting with scripts/lib/eatme_. Your orders and
+settings stay in scripts/.data/eatme.json: delete it too if you want.
+
+
+## If something does not work
+Look at vise.log (lines starting with [eatme]) and plugins/eatme_screen.log. The
+plugin checks the game's code before touching it: if the game is not the version it
+expects, or another mod changed the same place, it leaves that part alone and says
+so there.
+
+
+## Known limits
+  * Only works with game version 1.0.2.1.
+  * The app and the messages are in English.
+  * When an article goes into the shopping bag, the sleeve can look wrong for a
+    moment.
+  * Some products have no model on the fridge's shelves: they are in its list only.
+  * Mods that change the fridges, or that draw on the phone's screen at the
+    same time, may conflict.
+
+
+## Building from source
+The scripts are plain Luau. The plugin: Visual Studio 2022 (x64 tools), run
+src/build.bat, which produces eatme_screen.asi.
+
+
+## License
+Copyright (c) 2026 Vausito, all rights reserved. The code is there to be read, not
+to be reused: please do not reupload the mod or use parts of it without asking.
+Videos and pictures are welcome. See LICENSE.txt.
+Positions of the places: "GTA VI Landmarks Data" by gtadb.org and contributors
+(CC BY 4.0). Hooks: MinHook by Tsuda Kageyu. See THIRD-PARTY.txt.
+
+
+## Disclaimer
+Fan-made, free, single-player only. Do not use online. Not affiliated with or
+endorsed by Rockstar Games or Take-Two Interactive. Grand Theft Auto and GTA VI are
+trademarks of Take-Two Interactive. Use at your own risk.

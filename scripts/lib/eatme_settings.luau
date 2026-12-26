@@ -1,0 +1,79 @@
+-- EatMe: the settings page. Each one is a short list of choices, the first is what you get without touching anything. Kept between two sessions.
+
+local B = require("eatme_base")
+
+local KEY = "settings"
+
+export type Choice = { id: string, word: string, about: string }
+export type Setting = { key: string, name: string, choices: { Choice } }
+local Settings = {}
+
+Settings.list = {
+    { key = "delivery", name = "Delivery", choices = {
+        { id = "courier", word = "Courier", about = "Somebody rides it to your door." },
+        { id = "instant", word = "Instant", about = "It lands in your arms. Don't ask how." },
+    } },
+    { key = "prices", name = "Prices", choices = {
+        { id = "app", word = "App +30%", about = "Like the real ones, sadly." },
+        { id = "game", word = "Game", about = "What the shop charges. Fees stay." },
+        { id = "free", word = "Free", about = "Food and fees. Somebody will be fired." },
+    } },
+    { key = "rides", name = "Courier rides", choices = {
+        { id = "any", word = "Surprise me", about = "A scooter or a car." },
+        { id = "scooter", word = "Scooter", about = "Groceries still come by car." },
+        { id = "car", word = "Car", about = "Stuck in traffic, but dry." },
+    } },
+    { key = "deals", name = "Deals", choices = {
+        { id = "on", word = "On", about = "One comes now and then." },
+        { id = "off", word = "Off", about = "Full price. Like a grown-up." },
+    } },
+    { key = "fridge", name = "Home fridge", choices = {
+        { id = "on", word = "On", about = "It shows what you have at home." },
+        { id = "off", word = "Off", about = "The game's own. Your food waits." },
+    } },
+    { key = "shopping", name = "Grocery shopping", choices = {
+        { id = "on", word = "On", about = "Take a bag at the till." },
+        { id = "off", word = "Off", about = "Stores work like before." },
+    } },
+} :: { Setting }
+
+Settings.changed = function(_key: string) end -- said by the main file
+
+local at: { [string]: number } = {} -- which choice, by key
+do
+    local kept = vise.storage.get(KEY)
+    for _, s in ipairs(Settings.list) do
+        at[s.key] = 1
+        for i, c in ipairs(s.choices) do
+            if type(kept) == "table" and kept[s.key] == c.id then
+                at[s.key] = i
+            end
+        end
+    end
+end
+
+function Settings.now(s: Setting): Choice
+    return s.choices[at[s.key]]
+end
+function Settings.get(key: string): string
+    for _, s in ipairs(Settings.list) do
+        if s.key == key then
+            return Settings.now(s).id
+        end
+    end
+    error("no such setting: " .. key)
+end
+function Settings.turn(s: Setting, by: number)
+    at[s.key] = (at[s.key] - 1 + by) % #s.choices + 1
+    local kept = {}
+    for _, q in ipairs(Settings.list) do
+        kept[q.key] = Settings.now(q).id
+    end
+    if vise.storage.set(KEY, kept) ~= true then
+        B.log_once("the settings could not be kept")
+    end
+    B.log("settings: %s is %s", s.key, Settings.now(s).id)
+    Settings.changed(s.key)
+end
+
+return Settings
