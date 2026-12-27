@@ -83,7 +83,7 @@ By hand:
   * F6 eats the next thing of your bag, or pick one in the app: You, Your bag.
     Shift+F6 throws away what you are eating.
   * Groceries: stand by your fridge with the box or the bag, open the fridge and
-    pick "Put Away Groceries".
+    pick "Put Away Groceries", the first row.
 
 To change F6: scripts/lib/eatme_keys.luau, then restart the game.
 

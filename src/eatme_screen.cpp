@@ -672,9 +672,9 @@ static u32 bend(const u64* ped, float fore, float side, Reach r) {
 // and its top bit: the list is open. The top bit of +0x28: that last fridge is one of Homestead where we add nothing. The one line "-": every fridge is left as the game has it.
 // Snacks: the game hides from a fridge what has no "keep it cool" tag, and never takes from your home what has the tag of the things that
 // stand there for decoration. It asks for both tags through one function: while a fridge of ours is in use, we answer for what you keep.
-// "Put Back" is one more row, always the last, there while such a bottle is in hand. The game's script knows nothing of it: it only acts
-// on the rows it has counted. The interface tells the script what is picked through one function: when it is our row we note it, and the script
-// is told "back" instead, a little later, so it closes the fridge as it always does.
+// "Put Back" is one more row, the first of the list (the last in Homestead's), there while such a bottle is in hand. The game's script knows
+// nothing of it: it only acts on the rows it has counted, so while ours is above them the numbers it gives and hears are one less. The
+// interface tells the script what is picked through one function: when it is our row we note it, and the script is told "back" instead, a little later, so it closes the fridge as it always does.
 static const Fn F_BODY = {0x04C15FC0, 0x0BEF5D03B6EBC651},
                 F_ROWS[3] = {{0x044BFD00, 0x3D12B03B73A11760}, {0x044BFBC0, 0xD508CB8181F36F94}, {0x044CBB30, 0x0F8F552D681885A3}};  // insert, insert with a second line, change
 static const Fn F_NAME = {0x037589B0, 0x2383CE86E9D52467};  // (0, name of a text, values): the text itself
@@ -709,6 +709,11 @@ static std::atomic<int> g_wait{0};  // our row: 1 picked, 2 the list is gone, 3 
 // The rows go away with the list, without a word (seen in game): they are counted from the setting up of the fridge.
 static Handler g_open = 0, g_clear = 0, g_remove = 0, g_close = 0; typedef u64 (*Event)(void*, u32, void*, u64); static Event g_event = 0;
 static Handler g_body = 0, g_row[3] = {};
+// Our row above the script's: there now; the functions that name a row by its number are all heard, so it can be. The list has two empty rows
+// before its first: an insertion counts them, the other functions do not.
+static std::atomic<bool> g_top{false}, g_can_top{false}, g_moved{false}; static const u32 TOP = 2;
+static const Fn F_NUMBER[4] = {{0x044CBAE0, 0x9D63480FCE794239}, {0x044CBA30, 0x42233A4468AF2D55}, {0x044BED00, 0xD3F95347D3DD9734}, {0x044C2FB0, 0x2C6E0E183E98C78F}};  // (on or off, row), (label, row), (row): is it on?, (row): highlight it
+static Handler g_number[4] = {};
 // Homestead has fridges of its own: it opens the same list of the game, puts its free drinks in it and waits for the pick, with no script
 // of the game behind. What you keep at home, and our row, come after its own; when one of those is picked, it hears "back" and shuts its
 // door. It asks nobody else, so its list is known by who opens it, then by its first row, a beer in the player's language.
@@ -802,7 +807,7 @@ static void sheet(u64 cells) {  // cells: where the arguments are, above the cal
             if (!ok) { put((void*)(d + 0x1A8), HOTEL.source); put((void*)(d + 0x1B0), 0); put((void*)(d + 0x1C0), HOTEL.price); put((void*)(d + 0x1C4), HOTEL.flags); }  // all of it, or nothing
             say(ok ? "fridge: now shows what is kept at home" : "fridge: the sheet cannot be written, it stays the hotel's"); if (!ok) return; ours_once[d] = false;
         }
-        g_rows = 0; g_ours = -1; g_shown = false; g_sheet = true; g_cupboard = cupboard; g_wait = 0; g_near = GetTickCount() | 1; g_taking = GetTickCount() | 1;
+        g_rows = 0; g_ours = -1; g_top = false; g_shown = false; g_sheet = true; g_cupboard = cupboard; g_wait = 0; g_near = GetTickCount() | 1; g_taking = GetTickCount() | 1;
         if (cupboard) return;  // the script only knows fridges: not counted
         { const auto was = ours_once.find(d); const bool split = (house || (was != ours_once.end() && was->second)) && has_cupboard(d); if (g_split.exchange(split) != split) say(split ? "fridge: this home has a cupboard, the snacks are in it" : "fridge: no cupboard here, all of it is in the fridge"); }
         g_theirs = false; g_fridges++; listen_body(); return;
@@ -856,12 +861,17 @@ static std::string our_line() { AcquireSRWLockShared(&g_homelk); std::string s =
 static bool our_line(const std::string& s) { AcquireSRWLockExclusive(&g_homelk); const bool other = g_line != s; g_line = s; ReleaseSRWLockExclusive(&g_homelk); return other; }
 static bool one_more(const std::string& line, u32 what) {
     const u64 t = words_of_game(line.c_str()); if (!t) return false;
+    if (!what && !g_guest && g_can_top) {
+        u64 a[5] = {t, 1, 1, 1, TOP}; if (!ask_list(g_row[0], a)) { say("fridge: our row was refused"); return false; }
+        g_top = true; if (g_ours >= 0) g_ours++;
+        g_rows++; say("fridge: the first row is ours: %s", line.c_str()); return true;
+    }
     u64 a[5] = {t, 1, 1, 1, 0xFFFFFFFFu}; if (!ask_list(g_row[0], a)) { say("fridge: our row was refused"); return false; }
     if (g_ours < 0) { g_ours = (int)g_rows; g_own.clear(); }
     g_own.push_back(what); g_rows++; say("fridge: row %d is ours: %s", g_rows - 1, line.c_str()); return true;
 }
 static void add_ours() {
-    if (g_ours >= 0) return;
+    if (g_ours >= 0 || g_top) return;
     AcquireSRWLockShared(&g_homelk); const std::vector<Cold> cold = g_cold; ReleaseSRWLockShared(&g_homelk);
     if (g_guest >= 2) {  // the game's own fridges show these by themselves
         AcquireSRWLockShared(&g_homelk); const std::map<u32, int> home = g_home; const std::map<u32, std::string> names = g_names; ReleaseSRWLockShared(&g_homelk);
@@ -875,6 +885,7 @@ static void add_ours() {
     one_more(line, 0);
 }
 static void drop_ours() {
+    if (g_top.exchange(false)) { u64 a[1] = {0}; if (ask_list(g_remove, a)) { g_rows--; if (g_ours >= 0) g_ours--; } }
     const int at = g_ours.exchange(-1); if (at < 0) return;
     for (int i = (int)g_own.size() - 1; i >= 0; i--) { u64 a[1] = {(u32)(at + i)}; if (ask_list(g_remove, a)) { g_rows--; if (g_guest == 3 && at < g_first) g_first--; } }
     g_own.clear();
@@ -889,6 +900,17 @@ static bool first_is_beer(void* ctx) {
         w[n] = 0; if (n < 23 && is_beer(w)) return true;
     }
     return false;
+}
+// The script names one of its rows: with ours above, it is the next one.
+static void below_top(void* ctx, int cell, Handler to) {
+    u64 cells; int at = -1; const bool on = g_top && real_call(ctx, &cells) && peek((u8*)cells + cell * 8, &at, 4) && at >= 0 && put((u8*)cells + cell * 8, at + 1);
+    to(ctx); if (on) put((u8*)cells + cell * 8, at);
+}
+static void my_state(void* ctx) { below_top(ctx, 1, g_number[0]); }
+static void my_label(void* ctx) { below_top(ctx, 1, g_number[1]); }
+static void my_is_on(void* ctx) { below_top(ctx, 0, g_number[2]); }
+static void my_light(void* ctx) {  // its first row, before the player has moved: ours then has the light
+    u64 cells; int at = 0; if (real_call(ctx, &cells) && peek((void*)cells, &at, 4) && (at > 0 || g_moved)) below_top(ctx, 0, g_number[3]); else g_number[3](ctx);
 }
 template <int I> static void my_row(void* ctx) {
     const bool more = I < 2 && real_call(ctx);
@@ -907,14 +929,14 @@ template <int I> static void my_row(void* ctx) {
         const bool beer = first_is_beer(ctx), add = g_counts == 3; g_guest = beer && add ? 2 : 0; if (beer) { g_shown = add; g_theirs = !add; g_fridges++; }
         say(beer && !add ? "fridge: Homestead's, its own list is left as it is" : beer ? "fridge: Homestead's, what is kept at home comes after its drinks" : "list: Homestead's, not a fridge we know");
     }
-    if (!g_guest) row(ctx); g_row[I](ctx); if (more) { g_rows++; if (g_shown) add_ours(); }
+    if (!g_guest) row(ctx); if (I == 2) { below_top(ctx, 1, g_row[2]); return; } g_row[I](ctx); if (more) { g_rows++; if (g_shown) add_ours(); }
 }
-static void my_clear(void* ctx) { if (real_call(ctx)) { g_rows = 0; g_ours = -1; } g_clear(ctx); }
+static void my_clear(void* ctx) { if (real_call(ctx)) { g_rows = 0; g_ours = -1; g_top = false; } g_clear(ctx); }
 static void my_remove(void* ctx) {
-    u64 cells; u32 at; if (real_call(ctx, &cells) && peek((void*)cells, &at, 4) && (int)at >= 0 && (int)at < g_rows) { g_rows--; if ((int)at < g_ours) g_ours--; else if (g_ours >= 0 && at - g_ours < g_own.size()) { g_own.erase(g_own.begin() + (at - g_ours)); if (g_own.empty()) g_ours = -1; } }
-    g_remove(ctx);
+    u64 cells; u32 at; const bool top = g_top; if (real_call(ctx, &cells) && peek((void*)cells, &at, 4) && (int)at >= 0 && (int)(at += top) < g_rows) { g_rows--; if ((int)at < g_ours) g_ours--; else if (g_ours >= 0 && at - g_ours < g_own.size()) { g_own.erase(g_own.begin() + (at - g_ours)); if (g_own.empty()) g_ours = -1; } }
+    if (top) below_top(ctx, 0, g_remove); else g_remove(ctx);
 }
-static void my_open(void* ctx) { if (real_call(ctx)) { drop_ours(); g_shown = g_sheet.exchange(false); g_guest = !g_shown && !g_off && from_guest(_ReturnAddress()) ? 1 : 0; if (g_guest) { g_rows = 0; g_ours = -1; g_wait = 0; u64 cells; if (real_call(ctx, &cells)) peek((void*)cells, g_where, 12); } if (g_shown && g_rows > 0) add_ours(); } g_open(ctx); }
+static void my_open(void* ctx) { if (real_call(ctx)) { drop_ours(); g_moved = false; g_shown = g_sheet.exchange(false); g_guest = !g_shown && !g_off && from_guest(_ReturnAddress()) ? 1 : 0; if (g_guest) { g_rows = 0; g_ours = -1; g_wait = 0; u64 cells; if (real_call(ctx, &cells)) peek((void*)cells, g_where, 12); } if (g_shown && g_rows > 0) add_ours(); } g_open(ctx); }
 // Our row is picked: the script is not told "back" at once, or it shuts the door while the arm is still on its way (seen in game). What
 // happened is kept, the list goes away as when a bottle is taken, and the script hears "back" once the bottle is on its shelf (message 8, 2).
 struct Late { void* all; u32 e[6]; }; static Late g_late = {};
@@ -931,8 +953,15 @@ static u32 send_back() {  // 0 nobody waits, 1 said, 2 the script shuts the frid
 static void my_close(void* ctx) { if (real_call(ctx)) {
         if (g_guest == 3 && from_guest(_ReturnAddress())) { if (g_heard || g_wait) g_misses = 0; else if (++g_misses >= 2) { g_counts = 2; say("fridge: Homestead does not take our list, it keeps its own"); } else say("fridge: Homestead shut its list by itself"); }
         drop_ours(); g_shown = false; g_cupboard = false; g_rows = 0; g_wait = 0; g_guest = 0; } g_close(ctx); }
+struct Happened { u32 name; int row; u32 how; u32 rest[3]; };  // rows count from 2
+static u64 ours_picked(void* all, u32 page, Happened* p, u32 drink, u64 more) {
+    Happened& e = *p; e.how = W_BACK;
+    if (!drink) { const u32 held = g_hold.exchange(0); const bool said = our_line(""); if (g_guest && !held && !said) e.row = 1; if (!held && !said) return g_event(all, page, &e, more); }
+    g_drink = drink;
+    g_late.all = all; memcpy(g_late.e, &e, sizeof e); g_waitat = GetTickCount(); g_wait = 1; g_backs++; say("fridge: our row picked (%08X)", drink); return 2;  // 2: what the game's own script answers
+}
 static u64 my_event(void* all, u32 page, void* what, u64 more) {
-    struct { u32 name; int row; u32 how; u32 rest[3]; } e;  // rows count from 2
+    Happened e;
     if (page != W_PAGE || !peek(what, &e, sizeof e)) return g_event(all, page, what, more);
     if (g_shown || g_wait || g_cupboard) g_taking = GetTickCount() | 1;
     static std::atomic<int> lines{0}; if ((e.name == W_PICKED || g_ours >= 0) && lines < 60) { lines++; say("list: event %08X, row %d, %08X; %d rows, ours %d, waiting %d", e.name, e.row - 2, e.how, (int)g_rows, (int)g_ours, (int)g_wait); }
@@ -940,16 +969,16 @@ static u64 my_event(void* all, u32 page, void* what, u64 more) {
         if (GetTickCount() - g_waitat < LONGEST && !(e.name == W_PICKED && e.how == W_BACK)) return 2;
         g_wait = 0;
     }
-    if (e.name != W_PICKED || e.how != W_SELECT || g_ours < 0 || (u32)(e.row - 2 - g_ours) >= g_own.size()) {
-        if (g_guest != 3) return g_event(all, page, what, more);
+    const bool top = g_top && e.row >= 2; const int row = e.row - 2; if (row > 0) g_moved = true;
+    if (top) e.row = row ? e.row - 1 : g_rows + 1;  // for the script: its own numbers; ours is one after all of its rows
+    if (top && !row && e.name == W_PICKED && e.how == W_SELECT) return ours_picked(all, page, &e, 0, more);
+    if (e.name != W_PICKED || e.how != W_SELECT || g_ours < 0 || (u32)(row - g_ours) >= g_own.size()) {
+        if (g_guest != 3) return g_event(all, page, top ? (void*)&e : what, more);
         if (e.name == W_PICKED) g_heard = 1;
         if (e.row >= 2) { const int its = e.row - 2 - g_first; e.row = its >= 0 && its < g_drinks ? its + 2 : 2; }  // its drinks have the numbers it knows; over a row of ours, any of them
         return g_event(all, page, &e, more);
     }
-    e.how = W_BACK; const u32 drink = g_own[e.row - 2 - g_ours];
-    if (!drink) { const u32 held = g_hold.exchange(0); const bool said = our_line(""); if (g_guest && !held && !said) e.row = 1; if (!held && !said) return g_event(all, page, &e, more); }
-    g_drink = drink;
-    g_late.all = all; memcpy(g_late.e, &e, sizeof e); g_waitat = GetTickCount(); g_wait = 1; g_backs++; say("fridge: our row picked (%08X)", drink); return 2;  // 2: what the game's own script answers
+    return ours_picked(all, page, &e, g_own[row - g_ours], more);
 }
 static void at_home(const char* s, u32 n) {
     g_off = n == 1 && *s == '-'; look_at_guest(); bool mission = false;
@@ -960,7 +989,7 @@ static void at_home(const char* s, u32 n) {
     const bool nothing = [&] { AcquireSRWLockShared(&g_homelk); const bool r = g_home.empty() && g_cold.empty(); ReleaseSRWLockShared(&g_homelk); return r; }();
     g_mission = mission; shut_list();
     if (hold) line.clear();
-    const bool other = our_line(line); if (g_hold.exchange(hold) != hold || other || colder || (!hold && line.empty() && g_ours >= 0 && !g_own.empty() && !g_own.back())) { if (g_guest == 3 && g_alone && (!g_shown || nothing)) return; drop_ours(); if (g_shown) add_ours(); }  // the open list follows the hand
+    const bool other = our_line(line); if (g_hold.exchange(hold) != hold || other || colder || (!hold && line.empty() && (g_top || (g_ours >= 0 && !g_own.empty() && !g_own.back())))) { if (g_guest == 3 && g_alone && (!g_shown || nothing)) return; drop_ours(); if (g_shown) add_ours(); }  // the open list follows the hand
 }
 // ---- what a fridge shows, and what it gives away ----
 static const Fn F_TAG = {0x03E8CA90, 0xA52A97A900A04A9F};  // (item, tag, 0): has it this tag?
@@ -990,7 +1019,10 @@ static void listen_fridge() {
     if (!is_there(F_OPEN) || !is_there(F_CLEAR) || !is_there(F_REMOVE) || !is_there(F_CLOSE) || !same(C_EVENT) || !same(C_EVENT2)) { say("fridge: the list's functions are not where they should be, nothing can be put back"); return; }
     void *what[5] = {(void*)my_event, (void*)my_clear, (void*)my_remove, (void*)my_close, (void*)my_open}, **was[5] = {(void**)&g_event, (void**)&g_clear, (void**)&g_remove, (void**)&g_close, (void**)&g_open}; const u64 at[5] = {C_EVENT.rva, F_CLEAR.rva, F_REMOVE.rva, F_CLOSE.rva, F_OPEN.rva};
     for (int i = 0; i < 5 && s == MH_OK; i++) { s = MH_CreateHook(g_game + at[i], what[i], was[i]); if (s == MH_OK) s = MH_EnableHook(g_game + at[i]); }  // the opening last: no row of ours unless the rest is heard
-    say("fridge: \"Put Back\" can be shown (%s)", MH_StatusToString(s));
+    say("fridge: \"Put Back\" can be shown (%s)", MH_StatusToString(s)); if (s != MH_OK) return;
+    Handler of[4] = {my_state, my_label, my_is_on, my_light};
+    for (int i = 0; i < 4 && s == MH_OK; i++) { if (!is_there(F_NUMBER[i])) { s = MH_ERROR_FUNCTION_NOT_FOUND; break; } void* at = g_game + F_NUMBER[i].rva; s = MH_CreateHook(at, (void*)of[i], (void**)&g_number[i]); if (s == MH_OK) s = MH_EnableHook(at); }
+    g_can_top = s == MH_OK; say("fridge: our row %s (%s)", g_can_top ? "comes first" : "stays the last", MH_StatusToString(s));
 }
 
 // ---- the script's messages ----
