@@ -78,10 +78,13 @@ By hand:
 
 ## How to use
   * Take your phone out and open EatMe. It may be on the second page of the phone.
-    Arrows to move, Enter to pick, Backspace to go back.
+    Arrows to move, Enter to pick, Backspace to go back. Y on a controller opens
+    your basket.
   * When the courier is at your side, use the prompt to take your order and pay.
   * F6 eats the next thing of your bag, or pick one in the app: You, Your bag.
     Shift+F6 throws away what you are eating.
+  * Without F6: stand still with the bag in your arms, away from vehicles, and the
+    game's prompt offers to eat. While you eat, it offers to throw it away.
   * Groceries: stand by your fridge with the box or the bag, open the fridge and
     pick "Put Away Groceries".
 

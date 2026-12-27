@@ -25,6 +25,8 @@ local Whole = require("eatme_whole")
 local History = require("eatme_history")
 local Settings = require("eatme_settings")
 local Give = require("eatme_give")
+local Command = require("eatme_prompt")
+local Hands = require("eatme_hands")
 local Store = require("eatme_store")
 local Words = require("eatme_words")
 local T, N, L = Words.t, Words.count, Words.later -- in your language: at once; one or several; when it is shown
@@ -248,7 +250,8 @@ local function order_for(dish: Dish, gesture: number): buffer
 end
 
 local function one_at_a_time()
-    notice(T("Finish your food first, or throw it away (Shift+{key}).", { key = KEY_EAT }))
+    notice(if Hands.pad() then T("Finish your food first, or throw it away.")
+        else T("Finish your food first, or throw it away (Shift+{key}).", { key = KEY_EAT }))
 end
 local bag_in_arms: (string) -> boolean = function() return false end -- puts it away; true if there was one
 local food_place: () -> string? = function() return nil end
@@ -572,7 +575,8 @@ local function on_event(what: string, more: any?)
     elseif what == "last" then
         notice(T("{name}: \"Two minutes, then I eat it.\"", name))
     elseif what == "paid" then
-        local next_step = if o.place.home then T("Take the box to your fridge.") else T("Press {key} to eat.", { key = KEY_EAT })
+        local next_step = if o.place.home then T("Take the box to your fridge.") elseif Hands.pad() then T("Stand still with the bag to eat.")
+            else T("Press {key} to eat.", { key = KEY_EAT })
         notice(if o.paid == "free" then T("On the house. {next}", { next = next_step })
             else T("Paid {total} ({from}). {next}", { total = dollars(o.total), from = T(tostring(o.paid)), next = next_step }))
         order = nil
@@ -812,7 +816,7 @@ Input.bind("tab_right", {})
 local PHONE_NAV = {
     0x911CB09E, 0x4403F97F, 0xAD7FCC5B, 0x65F9EC5B, 0x43DBF61F, 0x308588E6,
     0x0DC15ADD, 0xB1DA5574, 0x1AF81D9E, 0x82A9B758, 0x37933367, 0x22A3B800,
-    0x6319DB71, 0x05CA7C52, 0xA65EBAB4, 0xDEB34313, 0xC7B5340A, 0x156F7119, 0x3B24C470,
+    0xFBD7B3E6, 0xD596CFB0, 0x6319DB71, 0x05CA7C52, 0xA65EBAB4, 0xDEB34313, 0xC7B5340A, 0x156F7119, 0x3B24C470,
 }
 local function hold_phone_back()
     for _, h in ipairs(PHONE_NAV) do
@@ -927,7 +931,7 @@ local function unclip()
     table.insert(out, "P")
 end
 
--- Every view is a list of lines you can pick; each draws itself and says what the keys do. ---------------------------
+-- Every view is a list of lines you can pick; each draws itself and says what left and right do, if they do. The game shows A and B for its phone. ---
 
 local SIDE = 22
 local WIDE = W - SIDE * 2
@@ -935,7 +939,7 @@ type Row = {
     y: number, h: number, r: number, x: number?, w: number?, draw: (number, boolean) -> (),
     enter: (() -> ())?, left: (() -> ())?, right: (() -> ())?,
 }
-type View = { rows: { Row }, start: number?, top: number, low: number, bottom: number, back: string, keys: { { string } } }
+type View = { rows: { Row }, start: number?, top: number, low: number, bottom: number, sides: { { string } }? }
 
 local function thing(y: number, h: number, on: boolean, tint: number, art: number, name: string, about: string, wide: number)
     local side = h - 26
@@ -978,11 +982,25 @@ local function less(d: Dish)
 end
 local function to_basket()
     if basket_count() > 0 then
-        page.menu_row = page.row
+        page.menu_row = if page.view == "menu" and page.place == basket.place then page.row else 1
+        page.place = basket.place -- "back" goes to its menu, wherever you come from
         go("basket", #basket_list() + 1)
     else
         say(T("Your basket is empty. Like your stomach."))
     end
+end
+
+-- The commands of the page that are on the screen, by their words.
+local sides: { [string]: Command.Command } = {}
+local no_sides = false
+-- The basket is one press away as soon as there is something in it.
+local BASKET_FROM = { home = true, menu = true, you = true, bag = true, settings = true }
+local function with_basket(): boolean
+    return BASKET_FROM[page.view] == true and basket_count() > 0
+end
+local function basket_pressed(): boolean
+    local c = sides[T("Basket")]
+    return c ~= nil and Command.pressed(c)
 end
 
 local STATUS = {
@@ -993,7 +1011,6 @@ local STATUS = {
     instant = { L("Ready"), L("Put your phone away, hands free.") },
 }
 
-local ENTER = L("Enter")
 local VIEWS: { [string]: () -> View } = {}
 
 -- The round pictures of the categories; the picked one stays in sight.
@@ -1116,8 +1133,8 @@ function VIEWS.home(): View
     for _, w in ipairs(rows) do
         w.left, w.right = function() turn_cat(-1) end, function() turn_cat(1) end
     end
-    return { rows = rows, start = 2, top = 66, low = 902, bottom = 940, back = T("Close"),
-        keys = { { ENTER, "A", T("Open") }, { "← →", "← →", T("Category") } } }
+    return { rows = rows, start = 2, top = 66, low = 902, bottom = 940,
+        sides = { { "← →", T("Category") } } }
 end
 
 function VIEWS.menu(): View
@@ -1172,8 +1189,10 @@ function VIEWS.menu(): View
         end,
         right = to_basket })
     end
-    return { rows = rows, top = 66, low = 856, bottom = 890, back = T("Back"),
-        keys = { { ENTER, "A", T("Add") }, { "←", "←", T("Less") }, { "→", "→", T("Basket") } } }
+    local picked = place.dishes[page.row]
+    local take = mine and picked ~= nil and basket.n[picked.key] ~= nil
+    return { rows = rows, top = 66, low = 856, bottom = 890,
+        sides = if take then { { "←", T("Remove") } } else nil }
 end
 
 function VIEWS.basket(): View
@@ -1255,8 +1274,8 @@ function VIEWS.basket(): View
             go("track", 1)
         end
     end })
-    return { rows = rows, top = 66, low = 916, bottom = 940, back = T("Back"),
-        keys = if page.row <= #list then { { ENTER, "A", T("One more") }, { "←", "←", T("Less") } } else { { ENTER, "A", T("Order") } } }
+    return { rows = rows, top = 66, low = 916, bottom = 940,
+        sides = if page.row <= #list then { { "←", T("Remove") } } else nil }
 end
 
 function VIEWS.track(): View
@@ -1265,7 +1284,7 @@ function VIEWS.track(): View
     if o == nil then
         text(T("No order"), W / 2, 392, 44, 900, C.text, "c")
         text(T("Nobody is coming. Ever."), W / 2, 450, 22, 400, C.dim, "c", 460)
-        return { rows = rows, top = 66, low = 902, bottom = 940, back = T("Home"), keys = {} }
+        return { rows = rows, top = 66, low = 902, bottom = 940 }
     end
     local s = STATUS[o.status]
     disc(W / 2, 216, 132, o.place.tint)
@@ -1312,7 +1331,7 @@ function VIEWS.track(): View
             page.sure = "cancel"
         end
     end })
-    return { rows = rows, top = 66, low = 902, bottom = 940, back = T("Home"), keys = { { ENTER, "A", T("Cancel it") } } }
+    return { rows = rows, top = 66, low = 902, bottom = 940 }
 end
 
 function VIEWS.bag(): View
@@ -1332,7 +1351,7 @@ function VIEWS.bag(): View
             go("done", 1)
         end })
     end
-    return { rows = rows, top = 66, low = 902, bottom = 940, back = T("Home"), keys = if #list > 0 then { { ENTER, "A", T("Eat") } } else {} }
+    return { rows = rows, top = 66, low = 902, bottom = 940 }
 end
 
 function VIEWS.you(): View
@@ -1409,8 +1428,7 @@ function VIEWS.you(): View
             go("receipt", 1)
         end })
     end
-    return { rows = rows, top = 66, low = 902, bottom = 940, back = T("Home"),
-        keys = { { ENTER, "A", if page.row > 1 then T("Open") elseif on then T("Whole") else T("Subscribe") } } }
+    return { rows = rows, top = 66, low = 902, bottom = 940 }
 end
 
 -- Left and right change the one picked, at once. Enter too.
@@ -1463,8 +1481,8 @@ function VIEWS.settings(): View
         return if clear_all() then T("All gone. Your fridge is untouched.") else T("Not during a mission.")
     end)
     throw(2, "empty", T("Fridge stock"), T("Clear fridge"), T("Throws out all you keep at home."), T("Again: all of it goes, no refunds."), Fridge.empty)
-    return { rows = rows, top = 66, low = 902, bottom = 940, back = T("Back"),
-        keys = { if page.row > #Settings.list then { ENTER, "A", T("Clear") } else { "← →", "← →", T("Change") } } }
+    return { rows = rows, top = 66, low = 902, bottom = 940,
+        sides = if page.row > #Settings.list then nil else { { "← →", T("Change") } } }
 end
 
 -- Puts a past order back in the basket, at today's prices.
@@ -1523,7 +1541,7 @@ function VIEWS.receipt(): View
     end,
     enter = function() again(p) end })
     text(T("Today's prices. They only go one way."), W / 2, y + 190, 19, 400, C.dim, "c", 460)
-    return { rows = rows, top = 66, low = 902, bottom = 940, back = T("Back"), keys = { { ENTER, "A", T("Order again") } } }
+    return { rows = rows, top = 66, low = 902, bottom = 940 }
 end
 
 function VIEWS.done(): View
@@ -1536,7 +1554,7 @@ function VIEWS.done(): View
     end
     text(T("Put your phone away."), W / 2, 640, 28, 700, C.text, "c")
     text(T("Dinner is one second out."), W / 2, 682, 22, 400, C.dim, "c")
-    return { rows = {}, top = 66, low = 902, bottom = 940, back = T("Close"), keys = {} }
+    return { rows = {}, top = 66, low = 902, bottom = 940 }
 end
 
 local BACK = { menu = "home", track = "home", bag = "home", you = "home", receipt = "you", settings = "you", basket = "menu" } -- not "done": see go_back
@@ -1586,7 +1604,9 @@ local function drive_page()
             return
         end
     end
-    if Input.pressed("back") then
+    if with_basket() and (Input.pressed("extra") or basket_pressed()) then
+        to_basket()
+    elseif Input.pressed("back") then
         go_back()
     end
 end
@@ -1604,13 +1624,49 @@ local function status_bar()
     box(W - 28, 29, 3, 7, 1.5, C.text)
 end
 
-local function key_hint(key: string, word: string, x: number, right: boolean?): number
+local function key_hint(key: string, word: string, x: number): number
     local wide, words = 20 + #string.gsub(key, "[\128-\191]", "") * 10, Words.long(word) * 10 + 6
-    local left = if right then x - wide - words else x
-    box(left, 966, wide, 32, 9, C.line)
-    text(key, left + wide / 2, 969, 18, 700, C.text, "c")
-    text(word, left + wide + 8, 969, 19, 400, C.dim)
-    return left + wide + words + 16
+    box(x, 966, wide, 32, 9, C.line)
+    text(key, x + wide / 2, 969, 18, 700, C.text, "c")
+    text(word, x + wide + 8, 969, 19, 400, C.dim)
+    return x + wide + words + 16
+end
+
+-- What left, right and the basket button do, as the game's own commands. False when it makes none: the page then writes them itself.
+local function drop_sides()
+    for word, c in pairs(sides) do
+        Command.remove(c)
+        sides[word] = nil
+    end
+end
+local function show_sides(list: { { string } }): boolean
+    if no_sides then
+        return false
+    end
+    local wanted = {}
+    for _, k in ipairs(list) do
+        wanted[k[2]] = true
+    end
+    for word, c in pairs(sides) do
+        if not wanted[word] or not Command.exists(c) then
+            Command.remove(c)
+            sides[word] = nil
+        end
+    end
+    for _, k in ipairs(list) do
+        if sides[k[2]] == nil then
+            local left, right = string.find(k[1], "←", 1, true) ~= nil, string.find(k[1], "→", 1, true) ~= nil
+            local c, why = Command.show(k[2], if left then Command.LEFT else Command.Y, if left and right then Command.RIGHT else nil)
+            if c == nil then
+                log("page: no command (%s)", tostring(why))
+                no_sides = true -- until the page is opened again
+                drop_sides()
+                return false
+            end
+            sides[k[2]] = c
+        end
+    end
+    return true
 end
 
 local function glide(from: number, to: number, dt: number): number
@@ -1631,6 +1687,14 @@ local function draw_page(dt: number): string
     -- The view draws its top at once and gives its lines; the page keeps the picked line on screen.
     ox, oy, seen = page.slide * 70, if fresh then 0 else -page.scroll, 1 - page.slide * 0.9
     local v = VIEWS[page.view]()
+    local hints = table.clone(v.sides or {})
+    if with_basket() then
+        table.insert(hints, { if Input.device() == "pad" then Input.name("extra") else "", T("Basket") })
+    end
+    local by_game = show_sides(hints)
+    if by_game and page.view ~= "menu" then -- their room is for the list; the basket stays at the bottom of a menu
+        v.low, v.bottom = v.low + 56, v.bottom + 56
+    end
     local n = #v.rows
     if page.row < 1 then
         page.row = v.start or 1
@@ -1649,7 +1713,9 @@ local function draw_page(dt: number): string
             table.clear(out)
             table.insert(out, "B\t15100fff")
             oy = -scroll
+            local low, bottom = v.low, v.bottom
             v = VIEWS[page.view]()
+            v.low, v.bottom = low, bottom
         end
     end
     for i, r in ipairs(v.rows) do
@@ -1670,7 +1736,7 @@ local function draw_page(dt: number): string
     end
     current = v
     ox, oy, seen = 0, 0, 1
-    -- Over the list: the phone's top line, and the bottom with what the keys do.
+    -- Over the list: the phone's top line, and the bottom with what left and right do.
     if page.view ~= "menu" then
         box(0, 0, W, 58, 0, C.bg)
         ramp(0, 58, W, 26, 0, C.bg, C.bg, if page.scroll > 1 then 1 else 0, 0)
@@ -1699,12 +1765,14 @@ local function draw_page(dt: number): string
             text(page.word, W / 2, 893, 20, 700, C.ink, "c", WIDE - 24, a)
         end
     end
-    local pad = Input.device() == "pad"
-    local x = SIDE
-    for _, k in ipairs(v.keys) do
-        x = key_hint(if pad then k[2] else T(k[1]), k[3], x)
+    if not by_game then
+        local x = SIDE
+        for _, k in ipairs(hints) do
+            if k[1] ~= "" then -- no key of its own on a keyboard
+                x = key_hint(k[1], k[2], x)
+            end
+        end
     end
-    key_hint(if pad then "B" else T("Bksp"), v.back, W - SIDE - 6, true)
     return table.concat(out, "\n") .. "\n"
 end
 
@@ -1804,9 +1872,41 @@ Grocer.busy = function(): boolean
     return meal ~= nil or free_hands ~= nil or page.open or phone_open()
 end
 
+-- Without the keyboard: the game's prompt, on the bag or on what you eat. Never while the same button is wanted for something else of ours.
+local EAT, THROW = L("EAT"), L("THROW AWAY")
+Hands.offer = function(): (string?, any, boolean?)
+    local me, m = player(), meal
+    local no = if me == nil or page.open or phone_open() then "phone" elseif Give.busy() then "courier" elseif free_hands ~= nil or waiting ~= nil then "next dish"
+        elseif Grocer.in_store() or Fridge.stocking() then "store or fridge" elseif order ~= nil and order.status == "here" then "order here"
+        elseif game("mission") == true then "mission" elseif game("is_dead", me) ~= false or game("in_water", me) == true then "dead or in water"
+        elseif game("in_vehicle", me, true, false, false) ~= false then "in a vehicle" else nil
+    if no ~= nil then
+        if m ~= nil then
+            log_once("hands: nothing offered while you eat (%s)", no)
+        end
+        return nil, nil
+    elseif m ~= nil then
+        if m.seen and m.stop == nil and m.t > 1 then
+            local prop = game("meal_prop", me, 0)
+            return T(THROW), if prop ~= nil and vise.native.handle_valid(prop) then prop else me, true -- some dishes have no prop
+        end
+    elseif #bag_list() > 0 and Crate.bag:count() == 0 and my_bag:place() == "arms" then -- with groceries in it, it goes to the fridge
+        return T(EAT), my_bag.gift.it
+    end
+    return nil, nil
+end
+Hands.taken = function(what: string)
+    if what == T(THROW) then
+        throw_meal()
+    else
+        eat_next()
+    end
+end
+
 local function tick(dt: number)
     G.next_tick()
     Words.tick(dt)
+    Hands.tick(dt)
     Clock.tick(dt)
     tend_deals(dt)
     Give.tick(dt)
@@ -1814,7 +1914,7 @@ local function tick(dt: number)
     tend_fridge(dt)
     tend_tile(dt)
 
-    if vise.input.just_pressed(KEY_EAT) then
+    if vise.input.just_pressed(KEY_EAT) and not vise.input.is_down("ALT") then -- Alt+F4 closes the game, it does not eat
         if not vise.input.is_down("SHIFT") then
             eat_next()
         elseif meal ~= nil then
@@ -1875,6 +1975,9 @@ local function tick(dt: number)
     claim_phone(page.open)
     if page.open then
         show_page(dt)
+    else
+        no_sides = false
+        drop_sides()
     end
 end
 
@@ -1895,9 +1998,11 @@ vise.on_unload(function(reason: string)
     if page.open then
         pcall(tell, 3, "")
     end
+    pcall(drop_sides)
     pcall(Clock.save)
     pcall(Grocer.close)
     pcall(Give.close)
+    pcall(Hands.close)
     courier:close()
     pcall(Fridge.close)
     claim_phone(false)
