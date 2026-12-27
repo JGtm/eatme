@@ -114,6 +114,8 @@ local N: { [string]: { string } } = {
     gestures = { "0xCDFA7FDB450DF3AB", "h,b,i32->" },
     blip_add = { "0x2591839EDC08B3D0", "u32,h,u32,i32,v3,b->i32" },
     blip_colour = { "MAP::_BLIP_OVERRIDE_COLOUR", "i32,b,u32->b" },
+    interior = { "INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32" }, interior_valid = { "INTERIOR::IS_VALID_INTERIOR", "i32->b" },
+    blip_name = { "MAP::_BLIP_SET_TEXT_BY_HASH", "i32,u32->" },
     blip_remove = { "MAP::REMOVE_BLIP", "buf->" },
     keep_task = { "0xF043FD1068E2C789", "h,b->" },
     clear_tasks = { "0xE9500D321E10C3ED", "h,b,b->" },
@@ -163,16 +165,17 @@ function B.game(name: string, ...): (any, any, any)
 end
 local game = B.game
 
-function B.notice(text: string)
+-- title: who says it. EatMe itself when nobody does.
+function B.notice(text: string, title: string?)
     local gui = vise.gameui
     if gui ~= nil and gui.available() then
-        local ok, id, why = pcall(gui.notice, "tip", "", text)
+        local ok, id, why = pcall(gui.notice, "tip", title or "EatMe", text, nil, 7)
         if ok and id then
             return
         end
         B.log_once("notice refused: %s", tostring(if ok then why else id))
     end
-    log("notice: %s", text)
+    log("notice: %s: %s", title or "EatMe", text)
 end
 
 function B.player(): any
@@ -281,14 +284,14 @@ function B.leave_fridge(): number
     return if b ~= nil then buffer.readu32(b, 0x50) else 0
 end
 
--- The road nearest a place: a car's spot on it looking toward another place, and the side of the road.
+-- The road nearest a place (or the 2nd, the 3rd...): a car's spot on it looking toward another place, and the side of the road.
 export type Road = { node: number, x: number, y: number, z: number, heading: number, side: Spot }
-function B.road(near: Spot, toward: Spot): Road?
+function B.road(near: Spot, toward: Spot, which: number?): Road?
     local b = send(4, 0x50, function(b)
         for i, v in { near.x, near.y, near.z } do
             buffer.writef32(b, 0x2C + i * 4, v)
         end
-        buffer.writei32(b, 0x3C, 1)
+        buffer.writei32(b, 0x3C, which or 1)
         for i, v in { toward.x, toward.y, toward.z } do
             buffer.writef32(b, 0x3C + i * 4, v)
         end
@@ -337,8 +340,42 @@ function B.money(): (number, number)
     return if type(wallet) == "number" then math.max(wallet, 0) else 0, if type(bank) == "number" then math.max(bank, 0) else 0
 end
 
--- Takes the whole price from the wallet, else the whole price from BuckMe, else nothing. Says where it came from.
-function B.pay(price: number): string?
+function B.dollars(n: number): string
+    local s = tostring(math.floor(n))
+    while true do
+        local t, k = string.gsub(s, "^(%d+)(%d%d%d)", "%1,%2")
+        s = t
+        if k == 0 then
+            return "$" .. s
+        end
+    end
+end
+
+-- The game's own line for what you spend, at the right of the screen: a minus, the sum, the sign of the wallet or of BuckMe. "toast" is
+-- VISE's name for that list of lines. False when the game takes none.
+local SPENT = {
+    wallet = "~COLOR_METER_FILL_VEHICLE_LOW~- %s ~BLIP_STYLE_CASH_TYPE_PCKT_NEG~",
+    BuckMe = "~COLOR_METER_FILL_VEHICLE_LOW~- %s ~BLIP_STYLE_CASH_TYPE_PAYMENT_APP_NEGATIVE~",
+}
+local function spent_line(price: number, from: string): boolean
+    local gui, words = vise.gameui, SPENT[from]
+    if words == nil or gui == nil or not gui.available() then
+        return false
+    end
+    local ok, id, why = pcall(gui.notice, "toast", nil, string.format(words, B.dollars(price)), nil, 4)
+    local shown = ok and id and true or false
+    log("spent: %s from %s, the game's line: %s", B.dollars(price), from, if shown then "message " .. tostring(id) else tostring(if ok then why else id))
+    return shown
+end
+
+-- Takes the whole price from the wallet, else the whole price from BuckMe, else nothing. Says where it came from, and whether the
+-- game's line showed it.
+local take: (number) -> string?
+function B.pay(price: number): (string?, boolean)
+    local from = take(price)
+    return from, from ~= nil and from ~= "free" and spent_line(price, from)
+end
+function take(price: number): string?
     if price <= 0 then
         return "free"
     end

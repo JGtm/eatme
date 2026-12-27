@@ -27,6 +27,7 @@ local Settings = require("eatme_settings")
 local Give = require("eatme_give")
 local Command = require("eatme_prompt")
 local Hands = require("eatme_hands")
+local Lines = require("eatme_lines")
 local Store = require("eatme_store")
 local Words = require("eatme_words")
 local T, N, L = Words.t, Words.count, Words.later -- in your language: at once; one or several; when it is shown
@@ -149,16 +150,7 @@ local function sort_places()
 end
 
 local miles = Words.distance
-local function dollars(n: number): string
-    local s = tostring(math.floor(n))
-    while true do
-        local t, k = string.gsub(s, "^(%d+)(%d%d%d)", "%1,%2")
-        s = t
-        if k == 0 then
-            return "$" .. s
-        end
-    end
-end
+local dollars = B.dollars
 local function full_fee(p: Place): number
     return if all_free() then 0 else math.clamp(2 + math.floor(p.far / 1609.344 * 1.2), 2, 9)
 end
@@ -450,7 +442,7 @@ local function bill(): Bill
 end
 
 type Perks = { free: Dish?, key: string?, deal: boolean, spared: number } -- the dish on top, or the one with a free one; a deal was used; the delivery not paid
-type Order = { place: Place, list: { { dish: Dish, n: number } }, perks: Perks?, total: number, name: string, status: string, paid: string?,
+type Order = { place: Place, list: { { dish: Dish, n: number } }, perks: Perks?, total: number, name: string, status: string, paid: string?, line: boolean?,
     pay: (() -> boolean)?, t: number, told: string? } -- pay: instant, nobody brings it
 local order = nil :: Order?
 local courier = Courier.new()
@@ -550,6 +542,8 @@ local HELD = {
     mission = L("The kitchen waits for your mission."), police = L("The kitchen waits. You have guests."), water = L("The kitchen waits until you are dry."),
     driving = L("The kitchen waits until you stop."), fight = L("The kitchen waits. Finish your fight first."), dead = L("The kitchen waits. Take your time."),
 }
+local app_open = function(): boolean return false end -- set below, with the page
+local told_next: { [string]: boolean } = {}
 local function on_event(what: string, more: any?)
     local o = order
     if o == nil then
@@ -562,23 +556,32 @@ local function on_event(what: string, more: any?)
         notice(T(HELD[tostring(more)] or L("The kitchen waits.")))
     elseif what == "way" then
         o.status = "way"
-        notice(T("{name} is on the way with your order.", name))
+        if not app_open() then -- the app shows it already
+            notice(Lines.say(o.name, "way"), o.name)
+        end
     elseif what == "here" then
         o.status = "here"
-        notice(if o.place.home then T("{name} is here with your groceries.", name) else T("{name} is here with your food.", name))
+        notice(Lines.say(o.name, "here"), o.name)
     elseif what == "blocked" then
         o.status = "here"
-        notice(T("{name}: \"I'm outside. Come out.\"", name))
+        notice(Lines.say(o.name, if (tonumber(more) or 0) > 40 then "far" else "blocked"), o.name)
     elseif what == "below" then
         o.status = "here"
-        notice(T("{name}: \"I'm by the elevator. Come down.\"", name))
+        notice(Lines.say(o.name, "below"), o.name)
     elseif what == "last" then
-        notice(T("{name}: \"Two minutes, then I eat it.\"", name))
+        notice(Lines.say(o.name, "last"), o.name)
     elseif what == "paid" then
         local next_step = if o.place.home then T("Take the box to your fridge.") elseif Hands.pad() then T("Stand still with the bag to eat.")
             else T("Press {key} to eat.", { key = KEY_EAT })
-        notice(if o.paid == "free" then T("On the house. {next}", { next = next_step })
-            else T("Paid {total} ({from}). {next}", { total = dollars(o.total), from = T(tostring(o.paid)), next = next_step }))
+        if o.line then -- the game's own line says what it cost: only what to do next, and once is enough
+            if not told_next[next_step] then
+                told_next[next_step] = true
+                notice(next_step)
+            end
+        else
+            notice(if o.paid == "free" then T("On the house. {next}", { next = next_step })
+                else T("Paid {total} ({from}). {next}", { total = dollars(o.total), from = T(tostring(o.paid)), next = next_step }))
+        end
         order = nil
     else
         local words = {
@@ -629,8 +632,10 @@ local function send_order(place: Place, list: { { dish: Dish, n: number } }, tot
             return if total > 0 then T("TAKE ORDER ({total})", { total = dollars(total) }) else T("TAKE ORDER")
         end,
         event = on_event,
+        tag = function(): string return T("{name} (EatMe)", { name = name }) end,
         pay = function(): boolean
-            local from = B.pay(total)
+            local from, line = B.pay(total)
+            o.line = line
             if from == nil then
                 return false
             end
@@ -785,6 +790,7 @@ local page = {
     word = nil :: string?, word_t = 0, -- a short message at the bottom
     sure = nil :: string?, jump = false, wallet = 0, bank = 0, money_t = 0,
 }
+app_open = function(): boolean return page.open end
 
 -- A button counts as let go only after a moment: once we have held it back from the phone, it reads as up until the game's next look at it.
 local awake = 0 -- seconds the page has been read
