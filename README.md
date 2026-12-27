@@ -143,7 +143,7 @@ so there.
 
 ## Known limits
   * Only works with game version 1.0.2.1.
-  * The app and the messages are in English.
+  * The app and the messages are in English and French only, for now.
   * When an article goes into the shopping bag, the sleeve can look wrong for a
     moment.
   * Some products have no model on the fridge's shelves: they are in its list only.
