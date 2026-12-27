@@ -18,6 +18,7 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wincodec.h>
+#include <xinput.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -33,7 +34,7 @@
 #include "minhook/include/MinHook.h"
 typedef unsigned char u8; typedef unsigned u32; typedef unsigned long long u64;
 
-static const int VERSION = 26;
+static const int VERSION = 27;
 static const u32 PW = 512, PH = 1024, PITCH = PW * 4;
 
 static char g_log[MAX_PATH]; static wchar_t g_art[MAX_PATH]; static SRWLOCK g_lk = SRWLOCK_INIT;
@@ -993,8 +994,30 @@ static void listen_fridge() {
     say("fridge: \"Put Back\" can be shown (%s)", MH_StatusToString(s));
 }
 
+// ---- the controllers ----
+// All those Windows sees, together: the first one can be a controller nobody holds, left there by a tool that makes them.
+// The buttons are XInput's; then 0x10000 and 0x20000 the triggers, 0x40000 to 0x200000 the left stick (up, down, left, right), 0x400000 the right one.
+typedef DWORD(WINAPI* PadState)(DWORD, XINPUT_STATE*);
+static u32 pads(PadState get, ULONGLONG now) {
+    static ULONGLONG next[4] = {}; u32 all = 0; if (!get) return 0;
+    for (DWORD i = 0; i < 4; i++) {
+        if (now < next[i]) continue;
+        XINPUT_STATE s = {}; if (get(i, &s) != ERROR_SUCCESS) { next[i] = now + 1000 + i * 50; continue; }  // asking for one that is not there is slow
+        const XINPUT_GAMEPAD& g = s.Gamepad; const int far_ = 19660; all |= g.wButtons;  // 0.6 of the way, as VISE's menus
+        if (g.bLeftTrigger > 30) all |= 0x10000; if (g.bRightTrigger > 30) all |= 0x20000;
+        if (g.sThumbLY > far_) all |= 0x40000; if (g.sThumbLY < -far_) all |= 0x80000; if (g.sThumbLX < -far_) all |= 0x100000; if (g.sThumbLX > far_) all |= 0x200000;
+        if (g.sThumbRX > far_ || g.sThumbRX < -far_ || g.sThumbRY > far_ || g.sThumbRY < -far_) all |= 0x400000;
+    }
+    return all;
+}
+static PadState pad_reader() {  // the one the game has loaded
+    static PadState get = 0; static ULONGLONG next = 0; const ULONGLONG now = GetTickCount64();
+    if (!get && now >= next) { next = now + 1000; if (HMODULE m = GetModuleHandleW(L"xinput1_4.dll")) get = (PadState)GetProcAddress(m, "XInputGetState"); }
+    return get;
+}
+
 // ---- the script's messages ----
-// A Luau buffer: "EATMESC1", u32 what (1 hello, 2 page, 3 close, 4 road, 5 item, 6 storage, 7 at home, 8 putting back), u32 length, then what the plugin answers at +0x18 (version, copies,
+// A Luau buffer: "EATMESC1", u32 what (1 hello, 2 page, 3 close, 4 road, 5 item, 6 storage, 7 at home, 8 putting back, 9 the controllers), u32 length, then what the plugin answers at +0x18 (version, copies,
 // state, page number), zeros at +0x28, and the page's lines from +0x30. Without this plugin the game reads an empty text there.
 static bool take(u8* p) {
     u32 h[4]; if (!peek(p, h, 16) || memcmp(h, "EATMESC1", 8)) return false;
@@ -1013,6 +1036,7 @@ static bool take(u8* p) {
         if (how == 1) listen_body();  // asked for in a store, no fridge set up yet
         const u32 a[2] = {how == 1 ? bend(ped, v[0], v[1], r) : how == 2 ? send_back() : 0, g_bent}; memcpy(p + 0x50, a, 8); const float left = g_left; memcpy(p + 0x74, &left, 4);
     }
+    else if (what == 9 && n == 4) { const u32 b = pads(pad_reader(), GetTickCount64()); memcpy(p + 0x30, &b, 4); }
     if (!g_hello.exchange(true)) SetEvent(g_wake);
     u32 r[4] = {(u32)VERSION, g_copies, g_state, g_pageno}; memcpy(p + 0x18, r, 16);
     return true;
