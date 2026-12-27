@@ -1,11 +1,13 @@
 -- EatMe: the courier. Made on a road out of sight, drives to the road nearest you, parks, walks to you with the bag,
--- hands it over (the game's own prompt), gets back in and leaves. Every step is written in vise.log and has a time limit.
+-- hands it over (look at him: the game's own way of asking people), gets back in and leaves. Every step is written in vise.log and has a time limit.
 -- He is only ever paid at the door: whatever goes wrong on the way costs nothing.
 
 local B = require("eatme_base")
 local Director = require("npc_director").Director
 local WorldNav = require("world_nav")
 local Prompt = require("prompt_helpers")
+local Ask = require("eatme_ask")
+local Command = require("eatme_prompt")
 local BodyProp = require("body_prop")
 local Parcel = require("eatme_parcel")
 local game, log = B.game, B.log
@@ -28,7 +30,10 @@ export type Job = {
     name: string, words: string, cook: number, pizza: boolean?, ride: string?,
     sex: string, who: string?,   -- "m" or "f", and the model of the place's staff
     box: boolean?,               -- groceries: a box in his arms, not a bag
-    pay: () -> boolean,          -- at the door: true once paid and handed over
+    pay: (boolean?) -> boolean,  -- at the door: true once paid and handed over; true: with a tip
+    asks: () -> { string },      -- what you can ask him at the door: the order, then the order and a tip when you have enough
+    tip_by: (number) -> boolean, -- a tip of that many dollars more, or less; false at either end
+    tip_word: () -> string,      -- what left and right change
     event: (string, any?) -> (), -- what happens, for the app
     tag: (() -> string)?,        -- his name on the map
 }
@@ -119,6 +124,134 @@ function Courier:drop_prompt()
     if self.prompt ~= nil then
         Prompt.remove(self.prompt)
         self.prompt = nil
+    end
+    if self.ask ~= nil then
+        Ask.remove(self.ask)
+        self.ask = nil
+    end
+    self:drop_tip()
+    self.unseen = nil
+end
+function Courier:drop_tip()
+    if self.tip_cmd ~= nil then
+        Command.remove(self.tip_cmd)
+        self.tip_cmd, self.tip_said = nil, nil
+    end
+end
+-- While you look at him: left and right on the D-pad (or the arrows) change the tip, a dollar at a time, faster when held.
+-- Read from the buttons: the game's command has both and does not say which.
+local FIRST, NEXT = 0.45, 0.1
+local function down(how: any, name: string): boolean
+    local ok, yes = pcall(how, name)
+    return ok and yes == true
+end
+local function side(): number
+    local left = down(vise.input.pad_is_down, "DPAD_LEFT") or down(vise.input.is_down, "LEFT")
+    local right = down(vise.input.pad_is_down, "DPAD_RIGHT") or down(vise.input.is_down, "RIGHT")
+    return if left == right then 0 elseif left then -1 else 1
+end
+function Courier:tip_tick(dt: number)
+    local ask = self.ask
+    local looks = ask ~= nil and (self.distance or math.huge) < 4 and (Ask.looking(ask) or down(vise.input.pad_is_down, "LT"))
+    self.unseen = if looks then 0 else (self.unseen or 1) + dt
+    if ask == nil or #ask.options < 2 or self.unseen > 0.3 then
+        self:drop_tip()
+        self.tip_side = nil
+        return
+    end
+    if self.tip_cmd ~= nil and not Command.exists(self.tip_cmd) then
+        self:drop_tip()
+    end
+    local word = self.job.tip_word() -- with the amount: it is seen to change
+    if self.tip_cmd ~= nil and self.tip_said ~= word then
+        self:drop_tip() -- made again: its words are then sure to be the new ones
+    end
+    if self.tip_cmd == nil and not self.no_tip_cmd then
+        local cmd, why = Command.show(word, Command.LEFT, Command.RIGHT)
+        self.tip_cmd, self.tip_said = cmd, word
+        if cmd == nil then
+            self.no_tip_cmd = true -- the buttons work all the same
+            log("courier: no command for the tip (%s)", tostring(why))
+        end
+    end
+    local to = side()
+    if self.tip_side == nil then -- held since before you looked at him: not for the tip
+        self.tip_side, self.tip_wait = to, math.huge
+    elseif to ~= self.tip_side then
+        self.tip_side, self.tip_wait, self.tip_held = to, 0, false
+    end
+    if to == 0 then
+        return
+    end
+    self.looked, self.stood = 0, 0 -- you are at it: the floating button can wait
+    self.tip_wait -= dt
+    if self.tip_wait <= 0 then
+        self.tip_wait, self.tip_held = if self.tip_held then NEXT else FIRST, true
+        local changed = self.job.tip_by(to)
+        log("courier: tip, %s: %s", if to < 0 then "left" else "right", if changed then self.job.tip_word() else "no change")
+        if changed then
+            self:say_again()
+        end
+    end
+end
+-- What he can be asked, said again when it changed: the tip, your money, the language.
+function Courier:say_again()
+    local ask, words = self.ask, self.job.asks()
+    if ask == nil then
+        return
+    elseif #words ~= #ask.options then
+        Ask.remove(ask) -- enough for a tip now, or not any more: made again at the next look
+        self.ask = nil
+        return
+    end
+    for i, text in words do
+        if self.said[i] ~= text then
+            self.said[i] = text
+            Ask.label(ask, i, text)
+        end
+    end
+end
+-- The game's own way of asking people. The button that floats on him comes back when the game makes no such thing, or when you look at him
+-- (or stand by him) for long and nothing is asked: an order must never stay in his hands.
+local LOOKS, STANDS = 5, 20
+function Courier:offer(dt: number)
+    if not self.no_ask then
+        if self.ask ~= nil and not Ask.exists(self.ask) then
+            self:drop_prompt() -- the game took it away: made again below
+        end
+        if self.ask == nil then
+            local words = self.job.asks()
+            local ask, why = Ask.show(self.ped, self.job.name, words, not self.greeted)
+            self.ask, self.said, self.look_said = ask, words, self.t + 0.5
+            if ask == nil then
+                self.no_ask = true
+                log("courier: %s, the floating button then", tostring(why))
+            end
+        end
+        if self.ask ~= nil and self.t >= self.look_said then
+            self.look_said = self.t + 0.5
+            self:say_again()
+        end
+        local ask = self.ask
+        if ask ~= nil and (self.distance or math.huge) < 3 then
+            self.stood = (self.stood or 0) + dt
+            if Ask.looking(ask) then
+                self.looked = (self.looked or 0) + dt
+                B.log_once("courier: you look at him, the game knows it")
+            end
+            if (self.looked or 0) > LOOKS or self.stood > STANDS then
+                log("courier: nothing asked (looked at for %.1f s, near for %.1f s), the floating button too", self.looked or 0, self.stood)
+                self.no_ask = true
+            end
+        end
+    end
+    if self.no_ask and self.t >= self.look_prompt and (self.prompt == nil or not Prompt.exists(self.prompt)) then
+        self.look_prompt = self.t + 1
+        local id, why = Prompt.on(self.ped, self.job.words(), 0, 0, 0.3)
+        self.prompt = id
+        if id == nil or why ~= nil then
+            B.log_once("courier: prompt: %s", tostring(why))
+        end
     end
 end
 function Courier:drop_blip()
@@ -687,6 +820,8 @@ function Courier:send(job: Job)
     self.ride = job.ride or "scooter"
     self.pack = if job.box then Parcel.KINDS.box else Parcel.KINDS.bag
     self.next_kind = 0
+    self.no_ask, self.looked, self.stood = false, 0, 0
+    self.greeted, self.talk = false, nil
     log("courier: %s, by %s, cooking %.0f s", job.name, self.ride, job.cook)
     self:to("cook")
 end
@@ -720,17 +855,17 @@ function S.cook(self, _dt, me, _at)
     end
     self.held = nil
     self.look, self.dest, self.start, self.meet = 0, nil, nil, nil
-    self.ask = 0
+    self.next_look = 0
     self:to("look")
 end
 
 local FAR = { 180, 230, 150, 280, 330 }
 function S.look(self, _dt, _me, at)
     if self.dest == nil then
-        if self.t < self.ask then
+        if self.t < self.next_look then
             return
         end
-        self.ask = self.t + 1.5
+        self.next_look = self.t + 1.5
         local road, meet = self:road_here(at)
         if road == nil then
             if self.t > 5 then
@@ -1128,14 +1263,7 @@ function S.door(self, dt, _me, at)
     if self.t == 0 then
         self.look_prompt = 0
     end
-    if self.t >= self.look_prompt and (self.prompt == nil or not Prompt.exists(self.prompt)) then
-        self.look_prompt = self.t + 1
-        local id, why = Prompt.on(self.ped, self.job.words(), 0, 0, 0.3)
-        self.prompt = id
-        if id == nil or why ~= nil then
-            B.log_once("courier: prompt: %s", tostring(why))
-        end
-    end
+    self:offer(dt)
     if not self.blocked and self.walks < 6 then
         self.away = if self.distance > 7 then (self.away or 0) + dt else 0
         if self.away > 2 then
@@ -1252,10 +1380,114 @@ function S.hand(self, _dt, me, _at)
     end
 end
 
+-- The game's own lines, each in the voice of who says it. The request is filled as the game's scripts fill theirs (VISE's notes on speech).
+local THANKS, HELLO, HELLO_FRIENDLY, BYE = 0x697B520F, 0x9C023ECA, 0x9123729A, 0x9AE2B3FC
+local function speak(who: any, line: number, to: any): any
+    local b = buffer.create(0x60)
+    buffer.writeu32(b, 0x10, line)
+    buffer.writei32(b, 0x18, -1) -- any of their ways to say it
+    buffer.writeu32(b, 0x1C, 0xA7D938A5)
+    buffer.writeu32(b, 0x24, 4)
+    buffer.writeu32(b, 0x28, 2)
+    buffer.writestring(b, 0x2C, to)
+    buffer.writeu32(b, 0x40, 2)
+    buffer.writeu32(b, 0x44, 0x00010101)
+    return game("say", who, b)
+end
+
+-- What you and he say, one after the other. Not every voice has every line: the next one of the list is tried then.
+local WAIT, LONGEST, FAR_OFF = 1.5, 5, 15
+function Courier:speak_up(turns: { any })
+    local you, he = self.player, self.ped
+    if you == nil or not alive_thing(he) then
+        return
+    end
+    for _, turn in turns do
+        turn.who, turn.to = if turn.you then you else he, if turn.you then he else you
+    end
+    self.talk = { turns = turns, turn = 1, try = 0, t = 0, quiet = 0, heard = false }
+end
+
+-- "Greet": you say hello, and he answers.
+function Courier:hello()
+    if self.ask ~= nil then
+        Ask.no_hello(self.ask)
+    end
+    self.greeted = true
+    self:speak_up({ { name = "hello, you", you = true, lines = { HELLO_FRIENDLY, HELLO } }, { name = "hello, he", lines = { HELLO, HELLO_FRIENDLY } } })
+end
+
+-- The order is yours: you thank him, he thanks you for the tip, if any, and says goodbye. Whatever was still being said is dropped.
+function Courier:goodbye(tipped: boolean)
+    local turns: { any } = { { name = "thanks, you", you = true, lines = { THANKS, BYE } } }
+    if tipped then
+        table.insert(turns, { name = "thanks for the tip, he", lines = { THANKS } })
+    end
+    table.insert(turns, { name = "goodbye, he", lines = { BYE } })
+    self:speak_up(turns)
+end
+
+function Courier:talk_tick(dt: number)
+    local s = self.talk
+    if s == nil then
+        return
+    end
+    local turn = s.turns[s.turn]
+    if turn == nil or not alive_thing(turn.who) or not alive_thing(turn.to) then
+        self.talk = nil
+        return
+    end
+    self.looked, self.stood = 0, 0 -- the floating button can wait
+    s.t += dt
+    local over = false
+    -- The game does not always give back the very line it was asked for: anything new from that mouth is ours.
+    local now = if s.try > 0 then game("says", turn.who) or 0 else 0
+    if s.try > 0 and not s.heard then
+        local last = game("last_said", turn.who) or 0
+        s.heard = (now ~= 0 and now ~= s.was) or last ~= s.last
+        s.what = if now ~= 0 then now else last
+    end
+    if s.heard and now ~= 0 then
+        s.quiet = 0
+    elseif s.heard then
+        s.quiet += dt
+        over = s.quiet > 0.25
+    elseif s.try == 0 or s.taken ~= true or s.t > WAIT then
+        local here, there = B.where(turn.who), B.where(turn.to)
+        if here == nil or there == nil or B.apart(here, there) > FAR_OFF then
+            self.talk = nil -- he is gone
+            return
+        end
+        s.try += 1
+        s.t = 0
+        if turn.lines[s.try] ~= nil then
+            s.was, s.last = game("says", turn.who) or 0, game("last_said", turn.who) or 0
+            s.taken = speak(turn.who, turn.lines[s.try], turn.to)
+        else
+            over = true
+        end
+    end
+    if over or s.t > LONGEST then
+        log("courier: %s: %s", turn.name, if s.heard then string.format("heard (%08X)", s.what) else string.format("not heard (taken: %s, says %08X, last %08X)", tostring(s.taken), now, s.last or 0))
+        s.turn, s.try, s.t, s.quiet, s.heard, s.taken = s.turn + 1, 0, 0, 0, false, nil
+    end
+end
+
 -- Every frame at the door: the press must not be missed.
-function Courier:door_press()
-    if self.stage == "door" and self.prompt ~= nil and Prompt.pressed(self.prompt) then
-        local ok, paid = pcall(self.job.pay)
+function Courier:door_press(dt: number)
+    if self.stage ~= "door" then
+        return
+    end
+    self:tip_tick(dt)
+    if self.ask ~= nil and Ask.said_hello(self.ask) then
+        self:hello()
+    end
+    local which = if self.ask ~= nil then Ask.pressed(self.ask) else nil
+    if which == nil and self.prompt ~= nil and Prompt.pressed(self.prompt) then
+        which = 1
+    end
+    if which ~= nil then
+        local ok, paid = pcall(self.job.pay, which == 2)
         if not ok then
             log("courier: handing over failed: %s", tostring(paid))
         end
@@ -1316,6 +1548,7 @@ local COMING = { load = true, car = true, ped = true, seat = true, way = true, o
 function Courier:tick(dt: number)
     self:yours_tick(dt)
     self:follow(dt)
+    self:talk_tick(dt)
     self.cast:tick(dt)
     if self.bag ~= nil then
         self.bag:update(dt, self.bag_on and self.ped ~= nil, self.ped)
@@ -1324,7 +1557,10 @@ function Courier:tick(dt: number)
     if self.stage == "idle" then
         return
     end
-    self:door_press()
+    self:door_press(dt)
+    if self.stage == "idle" then
+        return -- paid, and his vehicle is gone: he left on foot
+    end
     self.poll -= dt
     if self.poll > 0 then
         self.t += dt

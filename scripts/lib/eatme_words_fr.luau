@@ -68,7 +68,7 @@ return {
         ["On the way"] = "En route",
         ["Running red lights for you."] = "Grille des feux rouges rien que pour vous.",
         ["At your door"] = "À votre porte",
-        ["Press the button on your courier."] = "Allez voir votre livreur.",
+        ["Look at your courier to take it."] = "Visez votre livreur pour la prendre.",
         ["Ready"] = "C'est prêt",
         ["Put your phone away, hands free."] = "Rangez le téléphone, les mains libres.",
         ["No order"] = "Aucune commande",
@@ -88,6 +88,10 @@ return {
         ["Cancel order"] = "Annuler la commande",
         ["TAKE ORDER"] = "PRENDRE LA COMMANDE",
         ["TAKE ORDER ({total})"] = "PRENDRE LA COMMANDE ({total})",
+        ["Take Order"] = "Prendre la commande",
+        ["Take Order ({total})"] = "Prendre la commande ({total})",
+        ["With a {tip} Tip ({total})"] = "Avec {tip} de pourboire ({total})",
+        ["Tip: {tip}"] = "Pourboire : {tip}",
 
         -- Les bulles de la commande
         ["The kitchen waits."] = "La cuisine attend.",
@@ -121,6 +125,7 @@ return {
         ["Press {key} to eat."] = "Appuyez sur {key} pour manger.",
         ["On the house. {next}"] = "Cadeau de la maison. {next}",
         ["Paid {total} ({from}). {next}"] = "Payé : {total} ({from}). {next}",
+        ["Paid {total}, {tip} of it a tip ({from}). {next}"] = "Payé : {total}, dont {tip} de pourboire ({from}). {next}",
         ["wallet"] = "portefeuille",
         ["Card declined. So was dinner."] = "Carte refusée. Le dîner aussi.",
         ["{name} left. The food did too. No charge."] = "{name} a filé. Votre repas aussi. Rien à payer.",
