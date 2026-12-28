@@ -771,11 +771,24 @@ local page = {
     scroll = 0, mark = 0, tall = 0, side = 0, wide = 0, slide = 0, fresh = true, releasing = false,
     sent = "", beat = 0, t = 0, copies = 0, told = false,
     word = nil :: string?, word_t = 0, -- a short message at the bottom
+    last = 0, still = 0, held = 0, phone = nil :: number?, -- to know when to let go: see let_go_why
     sure = nil :: string?, jump = false, wallet = 0, bank = 0, money_t = 0,
 }
 
 -- A button counts as let go only after a moment: once we have held it back from the phone, it reads as up until the game's next look at it.
 local awake = 0 -- seconds the page has been read
+local PADS = {
+    up = { "DPAD_UP", "STICK_UP" }, down = { "DPAD_DOWN", "STICK_DOWN" }, left = { "DPAD_LEFT", "STICK_LEFT" }, right = { "DPAD_RIGHT", "STICK_RIGHT" },
+    accept = { "A" }, back = { "B" }, alt = { "X" }, extra = { "Y" }, tab_left = { "LB" }, tab_right = { "RB" },
+}
+local function on_a_pad(action: string): boolean
+    for _, name in ipairs(PADS[action] or {}) do
+        if B.pad(name) then
+            return true
+        end
+    end
+    return false
+end
 do
     local use = Input.use_game_controls
     Input.use_game_controls = function(held, block)
@@ -783,7 +796,7 @@ do
         for action, down in pairs(held) do
             local last = -math.huge
             slow[action] = function(): boolean
-                if down() then
+                if down() or on_a_pad(action) then
                     last = awake
                 end
                 return awake - last < 0.06
@@ -837,6 +850,31 @@ local function say(words: string)
     page.word, page.word_t = words, 2.6
 end
 
+-- Which phone this is: another number each time the game fills its home screen. Nil when VISE does not say.
+local function phone_number(): number?
+    local ok, now = pcall(vise.gameui.phone.screen_state)
+    return if ok and type(now) == "table" then now.home_fill_generation else nil
+end
+
+-- While the page is open it holds back buttons the game's menus use too, so it must never outlive the phone it is on. After a save is loaded
+-- VISE still says the phone is out: what tells is that our page is no longer put on its screen.
+local function let_go_why(dt: number): string?
+    if not phone_open() then
+        return "the phone was put away"
+    elseif phone_number() ~= page.phone then
+        return "it is another phone"
+    end
+    if screen.copies ~= page.last then
+        page.last, page.still = screen.copies, 0
+    else
+        page.still += math.min(dt, 0.1) -- one long frame says nothing
+    end
+    if page.still > (if screen.copies ~= page.copies then 1.5 else 5) then
+        return "the phone is not on the screen"
+    end
+    return nil
+end
+
 local function open_page(from: string)
     if not phone_open() then
         notice("Take your phone out first.")
@@ -854,6 +892,7 @@ local function open_page(from: string)
     page.home_row, page.copies, page.cat, page.cat_x = 0, screen.copies, 1, 0
     go(if order ~= nil then "track" else "home", if order ~= nil then 1 else 0)
     page.slide = 0
+    page.last, page.still, page.phone, page.held = screen.copies, 0, phone_number(), 0
     Input.settle()
     log("page opened (%s), screen plugin %d, state %d", from, screen.version, screen.state)
 end
@@ -862,7 +901,7 @@ local function close_page(why: string)
     if not page.open then
         return
     end
-    page.open, page.releasing = false, true
+    page.open, page.releasing, page.held = false, true, 0
     tell(3, "")
     claim_phone(false)
     log("page closed (%s) after %.1f s, copied %d times onto the phone, state %d", why, page.t, screen.copies - page.copies, screen.state)
@@ -1841,9 +1880,11 @@ local function tick(dt: number)
 
     if page.open or page.releasing then
         awake += dt
+        B.read_pads()
         Input.poll(dt)
-        if page.open and not phone_open() then
-            close_page("the phone was put away")
+        local why = if page.open then let_go_why(dt) else nil
+        if why ~= nil then
+            close_page(why)
         end
     end
     if page.open then
@@ -1857,7 +1898,8 @@ local function tick(dt: number)
         for _, a in ipairs({ "accept", "back", "up", "down", "left", "right" }) do
             down = down or Input.held(a)
         end
-        page.releasing = down
+        page.held += dt
+        page.releasing = down and page.held < 3 -- a button that never comes up is not one
     end
     claim_phone(page.open)
     if page.open then

@@ -203,7 +203,7 @@ B.screen = { version = 0, copies = 0, state = 0 }
 local function send(what: number, size: number, fill: (buffer) -> ()): buffer
     local b = buffer.create(0x30 + size + 1)
     buffer.writestring(b, 0, "EATMESC1")
-    buffer.writeu32(b, 8, what) -- 1 hello, 2 page, 3 close, 4 road, 5 item, 6 storage, 7 at home, 8 putting back
+    buffer.writeu32(b, 8, what) -- 1 hello, 2 page, 3 close, 4 road, 5 item, 6 storage, 7 at home, 8 putting back, 9 the controllers
     buffer.writeu32(b, 12, size)
     fill(b)
     game("print", b)
@@ -216,6 +216,21 @@ function B.tell(what: number, words: string): buffer
             buffer.writestring(b, 0x30, words)
         end
     end)
+end
+
+-- The buttons of every controller Windows sees. VISE reads one of them only, and it can be the wrong one: tools that make a controller
+-- sometimes leave one behind that nobody holds. Read once per tick while the page is open.
+local PAD: { [string]: number } = {
+    DPAD_UP = 0x1, DPAD_DOWN = 0x2, DPAD_LEFT = 0x4, DPAD_RIGHT = 0x8, LB = 0x100, RB = 0x200, A = 0x1000, B = 0x2000, X = 0x4000, Y = 0x8000,
+    LT = 0x10000, RT = 0x20000, STICK_UP = 0x40000, STICK_DOWN = 0x80000, STICK_LEFT = 0x100000, STICK_RIGHT = 0x200000, RIGHT_STICK = 0x400000,
+}
+local pads = 0
+function B.read_pads()
+    local b = send(9, 4, function() end)
+    pads = if B.screen.version >= 27 then buffer.readu32(b, 0x30) else 0
+end
+function B.pad(name: string): boolean
+    return bit32.btest(pads, PAD[name] or 0)
 end
 
 -- What is at home, for the rows of the fridge, and what is in hand and can go back. How many times one was set up (nil without the
