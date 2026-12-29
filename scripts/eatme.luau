@@ -24,6 +24,7 @@ local Deals = require("eatme_deals")
 local Whole = require("eatme_whole")
 local History = require("eatme_history")
 local Favorites = require("eatme_favorites")
+local Doors = require("eatme_doors")
 local Settings = require("eatme_settings")
 local Give = require("eatme_give")
 local Command = require("eatme_prompt")
@@ -63,6 +64,7 @@ export type Dish = { name: string, about: string, price: number, shop: number, i
 type Place = {
     name: string, cats: { [string]: boolean }, kind: string, line: string, art: number, tint: number, pizza: boolean?, home: boolean?, dishes: { Dish },
     staff: { [string]: string }, spots: { { number } }, far: number, -- metres from you when the app was opened
+    cook: { number }?, -- the spot that serves you: the closest one that is open
 }
 
 local PLACES: { Place } = {}
@@ -109,11 +111,14 @@ local function set_prices()
     end
 end
 set_prices()
+local sort_places: () -> ()
 Settings.changed = function(key: string)
     if key == "prices" then
         set_prices()
     elseif key == "language" then
         Words.use(Settings.get("language"))
+    elseif key == "closings" then
+        sort_places()
     end
 end
 Words.use(Settings.get("language"))
@@ -133,19 +138,44 @@ end
 
 Deals.load(PLACES)
 
-local function sort_places()
+-- Closed for real, see eatme_doors: robbed, trouble around, or shut by the game.
+local function closed(spot: any): string?
+    return if Settings.get("closings") == "on" and spot ~= nil then Doors.state(spot) else nil
+end
+local function is_open(p: Place): boolean
+    return closed(p.cook) == nil
+end
+local function why_closed(p: Place): string
+    return if closed(p.cook) == "trouble" then T("Closed. Trouble at the place.") else T("Closed for now.")
+end
+
+-- The closest first. Those that are closed at that moment come last.
+sort_places = function()
+    Doors.look(PLACES)
+    Doors.forget()
     local ped = player()
     local at = if ped ~= nil then B.where(ped) else nil
     if at == nil then
         return
     end
     for _, p in ipairs(PLACES) do
-        p.far = math.huge
+        p.far, p.cook = math.huge, nil
+        local shut = true
         for _, s in ipairs(p.spots) do
-            p.far = math.min(p.far, math.sqrt((s[1] - at.x) ^ 2 + (s[2] - at.y) ^ 2))
+            local far, off = math.sqrt((s[1] - at.x) ^ 2 + (s[2] - at.y) ^ 2), closed(s) ~= nil
+            if (shut and not off) or (shut == off and far < p.far) then
+                p.far, p.cook, shut = far, s, off
+            end
         end
     end
+    local shut = {}
+    for _, p in ipairs(PLACES) do
+        shut[p] = not is_open(p)
+    end
     table.sort(PLACES, function(a, b)
+        if shut[a] ~= shut[b] then
+            return shut[b]
+        end
         return if a.far ~= b.far then a.far < b.far else a.name < b.name
     end)
 end
@@ -945,6 +975,7 @@ local function open_page(from: string)
     end
     waiting = nil
     sort_places()
+    Doors.tell(PLACES)
     page.open, page.sent, page.beat, page.t, page.told, page.word = true, "", 0, 0, false, nil
     page.home_row, page.copies, page.cat, page.cat_x = 0, screen.copies, 1, 0
     go(if order ~= nil then "track" else "home", if order ~= nil then 1 else 0)
@@ -1038,6 +1069,10 @@ local function add(d: Dish)
     local place = page.place :: Place
     if place.home and not home_on() then
         say(T("Your home fridge is off. See Settings."))
+        return
+    end
+    if not is_open(place) then
+        say(why_closed(place))
         return
     end
     if basket.place ~= nil and basket.place ~= place and basket_count() > 0 then
@@ -1202,6 +1237,8 @@ function VIEWS.home(): View
             continue
         end
         none = false
+        local shut = not is_open(p)
+        local wide = if shut then 110 else 134
         table.insert(rows, { y = y, h = 142, r = 28, draw = function(at, _)
             ramp(SIDE, at, WIDE, 142, 28, p.tint, dark(p.tint, 0.55))
             clip(SIDE, at, WIDE, 142, 28)
@@ -1210,9 +1247,15 @@ function VIEWS.home(): View
             unclip()
             text(p.name, SIDE + 22, at + (if #p.name > 17 then 17 else 14), if #p.name > 22 then 23 elseif #p.name > 17 then 26 else 30, 800, C.text, "l", 300)
             text(T(p.line), SIDE + 22, at + 53, 20, 400, C.text, "l", 285, 0.8)
-            box(SIDE + 22, at + 92, 134, 34, 17, if whole then C.green else C.mustard)
-            text(T("${fee} delivery", { fee = delivery_fee(p) }), SIDE + 89, at + 94, 20, 700, C.ink, "c")
-            text(miles(p.far), SIDE + 170, at + 95, 19, 600, C.text, "l", 130, 0.8)
+            if shut then
+                box(SIDE, at, WIDE, 142, 28, C.bg, 0.6)
+                box(SIDE + 22, at + 92, wide, 34, 17, C.line)
+                text(T("Closed"), SIDE + 22 + wide / 2, at + 94, 20, 700, C.text, "c", wide - 14)
+            else
+                box(SIDE + 22, at + 92, wide, 34, 17, if whole then C.green else C.mustard)
+                text(T("${fee} delivery", { fee = delivery_fee(p) }), SIDE + 22 + wide / 2, at + 94, 20, 700, C.ink, "c")
+            end
+            text(miles(p.far), SIDE + 36 + wide, at + 95, 19, 600, C.text, "l", 130, 0.8)
             if Favorites.has(p.name) then
                 disc(W - SIDE - 32, at + 109, 18, C.bg, 0.6)
                 text("♥", W - SIDE - 32, at + 93, 24, 700, C.red, "c")
@@ -1261,13 +1304,19 @@ function VIEWS.menu(): View
     box(0, 290, W, 60, 30, C.bg)
     local rows: { Row } = {}
     local top, deal = 330, Deals.at(place.name)
+    if not is_open(place) then
+        box(SIDE, 316, WIDE, 52, 24, C.line)
+        text(why_closed(place), W / 2, 328, 22, 700, C.text, "c", WIDE - 30)
+        top = 392
+    end
     if deal ~= nil then
+        local y = top - 14
         local head, small = Deals.words(deal)
-        box(SIDE, 316, WIDE, 72, 24, 0x1F6B33)
-        dish_art(if deal.kind == "off" then ART.percent else ART.gift, SIDE + 14, 324, 56)
-        text(head, SIDE + 84, 321, 23, 800, C.text, "l", 370)
-        text(small, SIDE + 84, 351, 19, 500, C.text, "l", 370, 0.85)
-        top = 402
+        box(SIDE, y, WIDE, 72, 24, 0x1F6B33)
+        dish_art(if deal.kind == "off" then ART.percent else ART.gift, SIDE + 14, y + 8, 56)
+        text(head, SIDE + 84, y + 5, 23, 800, C.text, "l", 370)
+        text(small, SIDE + 84, y + 35, 19, 500, C.text, "l", 370, 0.85)
+        top += 72
     end
     for i, d in ipairs(place.dishes) do
         table.insert(rows, { y = top + (i - 1) * 130, h = 116, r = 26, draw = function(at, on)
@@ -1367,15 +1416,18 @@ function VIEWS.basket(): View
     y += deep + 120
     local wallet = page.wallet >= b.total
     local can = wallet or page.bank >= b.total
+    local shut = place ~= nil and not is_open(place)
     local money = { wallet = dollars(page.wallet), bank = dollars(page.bank) }
     text(if b.total == 0 then T("On the house. All of it.") elseif wallet then T("Pay at the door. Wallet: {wallet}", money)
         elseif can then T("Pay at the door. BuckMe: {bank}", money) else T("Wallet {wallet}, BuckMe {bank}", money), W / 2, y, 20, 400, C.dim, "c", 460)
     table.insert(rows, { y = y + 38, h = 76, r = 38, draw = function(at, _)
-        box(SIDE, at, WIDE, 76, 38, if can then C.red else C.line)
-        text(if can then T("Place order") else T("Card declined"), W / 2, at + 17, 29, 800, C.text, "c")
+        box(SIDE, at, WIDE, 76, 38, if can and not shut then C.red else C.line)
+        text(if shut then T("Closed") elseif can then T("Place order") else T("Card declined"), W / 2, at + 17, 29, 800, C.text, "c")
     end,
     enter = function()
-        if not can then
+        if shut then
+            say(why_closed(place :: Place))
+        elseif not can then
             say(T("Money is also a side dish."))
         elseif order ~= nil then
             say(T("One order at a time."))
@@ -1601,6 +1653,10 @@ end
 local function again(p: History.Past)
     for _, q in ipairs(PLACES) do
         if q.name == p.place then
+            if not is_open(q) then
+                say(why_closed(q))
+                return
+            end
             if basket_count() > 0 and page.sure ~= "again" then
                 page.sure = "again"
                 say(T("Your basket is not empty. Again to empty it."))
@@ -1808,6 +1864,7 @@ local function draw_page(dt: number): string
     if page.money_t <= 0 then
         page.money_t = 1
         page.wallet, page.bank = B.money()
+        Doors.forget()
     end
     page.slide = if page.slide > 0.01 then page.slide * math.exp(-dt * 13) else 0
     local fresh = page.fresh

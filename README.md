@@ -36,7 +36,7 @@ that's really yours.
     the game.
   * Groceries come in a box, for your fridge. Or do your own shopping: "Take a Bag"
     at the till of a store, and what you pay for on the shelves goes in it.
-  * Your favorite places, in a list of their own.
+  * Your favorite places, in a list of their own. Places closed in the game can be closed here too.
   * Deals now and then, past orders you can order again, and EatMe Whole, the
     subscription that only removes one of the fees.
 
@@ -103,6 +103,7 @@ To change F6: scripts/lib/eatme_keys.luau, then restart the game.
   Prices             30%, 80% or 200% more than in the shops, the game's prices, or free
   Courier rides      scooter, car, or both
   Deals              on or off
+  Closed places      on: a place robbed or closed in the game does not deliver
   Home fridge        off gives the game's own fridge back
   Grocery shopping   off: stores work as without the mod
   Language           the game's, or one you pick
