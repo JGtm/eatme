@@ -1,5 +1,5 @@
 # EatMe installer.
-# Finds LMB / VODKA / other VISE installs, then copies (or removes) the mod's 30 files.
+# Finds LMB / VODKA / other VISE installs, then copies (or removes) the mod's 31 files.
 # It only touches these files:
 #   the ones listed in $Files below (scripts\lib\eatme_keys.luau is kept on update: it holds your key), and on removal
 #   plugins\eatme_screen.log, written by the mod. Your orders and settings (scripts\.data\eatme.json) are never removed.
@@ -32,6 +32,7 @@ $Files = @(
     'scripts\lib\eatme_hands.luau',
     'scripts\lib\eatme_history.luau',
     'scripts\lib\eatme_keys.luau',
+    'scripts\lib\eatme_lines.luau',
     'scripts\lib\eatme_menus.luau',
     'scripts\lib\eatme_parcel.luau',
     'scripts\lib\eatme_prompt.luau',

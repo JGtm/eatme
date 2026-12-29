@@ -30,6 +30,7 @@ export type Job = {
     box: boolean?,               -- groceries: a box in his arms, not a bag
     pay: () -> boolean,          -- at the door: true once paid and handed over
     event: (string, any?) -> (), -- what happens, for the app
+    tag: (() -> string)?,        -- his name on the map
 }
 
 local Courier = {}
@@ -127,15 +128,55 @@ function Courier:drop_blip()
         game("blip_remove", cell)
         self.blip = nil
     end
+    if self.tag_key ~= nil then
+        pcall(vise.gameui.text_key_release, self.tag_key)
+        self.tag_key = nil
+    end
+end
+-- The game's objective, in yellow. The game may ignore the colour of a single blip, so it is a style of ours; without it, the game's own.
+local style = nil :: number?
+local function yellow(): number
+    if style == nil then
+        style = BLIP_OBJECTIVE
+        local map = vise.gameui ~= nil and vise.gameui.map
+        if map and map.style_add ~= nil then
+            local ok, id, why = pcall(map.style_add, "eatme_courier", { parent = BLIP_OBJECTIVE, sprite_color = 0xF5C542 })
+            if ok and type(id) == "number" and id ~= 0 then
+                style = id
+            else
+                B.log_once("courier: no yellow of our own (%s)", tostring(if ok then why else id))
+            end
+        end
+    end
+    return style :: number
+end
+-- Without a name of ours, the map gives him one of the game's.
+function Courier:name_blip(id: number)
+    local gui, tag = vise.gameui, self.job ~= nil and self.job.tag
+    if not tag or gui == nil or gui.text_key == nil then
+        return
+    end
+    local ok, key, why = pcall(gui.text_key, tag())
+    if ok and type(key) == "number" and key ~= 0 then
+        self.tag_key = key
+        game("blip_name", id, key)
+    else
+        B.log_once("courier: no name on the map (%s)", tostring(if ok then why else key))
+    end
 end
 function Courier:mark(entity: any)
     self:drop_blip()
     -- As the game's scripts ask for theirs. (VISE's BlipTracker gives 0 for the third value: the game made none.)
-    local id = game("blip_add", BLIP_OBJECTIVE, entity, 0xEA2BE367, 0, 0, 0, 0, true)
+    local id = game("blip_add", yellow(), entity, 0xEA2BE367, 0, 0, 0, 0, true)
+    if (type(id) ~= "number" or id == 0) and style ~= BLIP_OBJECTIVE then
+        style = BLIP_OBJECTIVE
+        id = game("blip_add", BLIP_OBJECTIVE, entity, 0xEA2BE367, 0, 0, 0, 0, true)
+    end
     if type(id) == "number" and id ~= 0 then
         self.blip = id
-        game("blip_colour", id, true, WorldNav.COLORS.YELLOW)
-        B.log_once("courier: on the map (blip %d)", id)
+        self:name_blip(id)
+        local done = game("blip_colour", id, true, WorldNav.COLORS.YELLOW)
+        B.log_once("courier: on the map (blip %d, %s style, yellow: %s)", id, if style == BLIP_OBJECTIVE then "the game's" else "our", tostring(done))
     else
         B.log_once("courier: no blip from the game (%s)", tostring(id))
     end
@@ -451,6 +492,38 @@ function Courier:follow(dt: number)
     end
 end
 local DROPS = { 4, 8, 12, 16, 22, 30, 40, 55, 75, 100, 130 }
+-- The game can refuse the road nearest you (seen on a motel's parking lot): then the next ones, then the roads around.
+local RINGS = { 40, 80, 120, 180 }
+local function road_around(at: any): any
+    local best, best_d = nil :: any, 350
+    local function try(p: any, which: number?)
+        local road = B.road(p, p, which)
+        if road ~= nil and math.abs(road.side.z - at.z) < 15 then
+            local d = B.flat(at, road.side)
+            if d < best_d then
+                best, best_d = road, d
+            end
+        end
+    end
+    for which = 2, 8 do
+        try(at, which)
+    end
+    for _, far in RINGS do
+        if best_d <= far then
+            break
+        end
+        for k = 0, 7 do
+            local angle = k * math.pi / 4
+            try({ x = at.x + math.cos(angle) * far, y = at.y + math.sin(angle) * far, z = at.z }, nil)
+        end
+    end
+    return best
+end
+local function indoors(): boolean
+    local me = B.player()
+    local id = if me ~= nil then game("interior", me) else nil
+    return type(id) == "number" and id ~= 0 and game("interior_valid", id) == true
+end
 -- The road he drives to, and where he waits when he can't come all the way up.
 function Courier:road_here(at: any): (any, any)
     local function near(p: any): any
@@ -461,20 +534,41 @@ function Courier:road_here(at: any): (any, any)
     if road ~= nil then
         return road, nil
     end
-    local trail, asked = self.trail, 0
-    for i = #trail, 2, -1 do
-        local p, before = trail[i], trail[i - 1]
-        -- on a floor (two points at the same height: not in the cabin), another one than yours, and not across the map
-        if math.abs(p.z - before.z) < 1 and math.abs(p.z - at.z) > 3 and B.flat(p, at) < 250 then
-            asked += 1
-            road = near(p)
-            if road ~= nil then
-                log("courier: no road from %.0f %.0f %.0f, he waits on your way in: %.0f %.0f %.0f", at.x, at.y, at.z, p.x, p.y, p.z)
-                return road, p
-            elseif asked >= 25 then
-                break
+    local trail = self.trail
+    local function way_in(from: number, to: number): (any, any)
+        local asked = 0
+        for i = #trail, 2, -1 do
+            local p, before = trail[i], trail[i - 1]
+            local d = B.flat(p, at)
+            -- on a floor (two points at the same height: not in the cabin), another one than yours, and not across the map
+            if math.abs(p.z - before.z) < 1 and math.abs(p.z - at.z) > 3 and d >= from and d < to then
+                asked += 1
+                local found = near(p)
+                if found ~= nil then
+                    log("courier: no road from %.0f %.0f %.0f, he waits on your way in: %.0f %.0f %.0f", at.x, at.y, at.z, p.x, p.y, p.z)
+                    return found, p
+                elseif asked >= 25 then
+                    break
+                end
             end
         end
+        return nil, nil
+    end
+    if not indoors() then
+        road = road_around(at)
+        if road ~= nil then
+            log("courier: the nearest road was refused, another one is %.0f m from you: he walks from there", B.flat(at, road.side))
+            return road, nil
+        end
+    end
+    -- Upstairs: the way in right below you, else the one you took from farther.
+    local meet
+    road, meet = way_in(0, 60)
+    if road == nil then
+        road, meet = way_in(60, 250)
+    end
+    if road ~= nil then
+        return road, meet
     end
     for _, down in DROPS do
         road = near({ x = at.x, y = at.y, z = at.z - down })
@@ -880,7 +974,7 @@ function S.out(self, _dt, _me, _at)
         log("courier: he stays in his seat, come to him")
         self.blocked = true
         self:to("door")
-        self:tell("blocked")
+        self:tell("blocked", self.distance)
     end
 end
 
@@ -994,7 +1088,7 @@ function S.walk(self, _dt, _me, at)
             log("courier: can't get closer than %.0f m to the elevator", self.best)
             self.blocked = true
             self:to("door")
-            self:tell("blocked")
+            self:tell("blocked", self.distance)
         end
         return
     end
@@ -1013,7 +1107,7 @@ function S.walk(self, _dt, _me, at)
         log("courier: can't get closer than %.0f m", self.best)
         self.blocked = true
         self:to("door")
-        self:tell("blocked")
+        self:tell("blocked", self.distance)
     end
 end
 
