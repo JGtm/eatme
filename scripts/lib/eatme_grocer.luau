@@ -505,6 +505,16 @@ function Grocer.tick(dt: number)
             drop_prompt()
             unmark("turned off")
         end
+        now.look -= dt
+        if now.look <= 0 and Grocer.parcel:place() == "arms" then -- still told when you are in a store: nothing is offered to eat there
+            now.look = 1
+            local me = B.player()
+            local at = if me ~= nil then B.where(me) else nil
+            if at ~= nil then
+                look(at)
+                now.till = nil
+            end
+        end
         return
     end
     now.off = false
