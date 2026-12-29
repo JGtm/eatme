@@ -177,6 +177,21 @@ local function put_back(held: any)
     end
 end
 
+-- All of it is put away: never the same words twice in a row.
+local DONE = {
+    L("Groceries put away."), L("Groceries put away. Everything has its place."), L("All put away. Now, what's for dinner?"),
+    L("Groceries put away. The fridge looks better already."), L("All put away. You've earned a snack."),
+    L("Groceries put away. You're set for a while."), L("All put away, and nothing got squashed."),
+    L("Groceries put away. That was quick!"), L("Groceries put away. Adult life has its small victories."),
+    L("All put away. A proper grown-up's fridge!"),
+}
+local last_done = 0
+local function well_done(): string
+    local i = math.random(#DONE - 1)
+    last_done = if i >= last_done and last_done > 0 then i + 1 else i
+    return T(DONE[last_done])
+end
+
 -- Next kind of the box, or the end: the door shuts, and what the game would not take stays in the box.
 local function next_kind(s: Stock)
     s.i += 1
@@ -185,7 +200,7 @@ local function next_kind(s: Stock)
         now.stock = nil
         local left = Crate.count()
         log("groceries: %d put away in %.1f s, %d left", s.moved, s.all, left)
-        notice(if s.moved == 0 then T("The fridge would not take it.") elseif left == 0 then T("Groceries put away. Look at you, an adult.")
+        notice(if s.moved == 0 then T("The fridge would not take it.") elseif left == 0 then well_done()
             else T("{n} put away, {left} still to go.", { n = s.moved, left = left }))
         return
     end

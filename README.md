@@ -88,7 +88,7 @@ By hand:
   * Without F6: stand still with the bag in your arms, away from vehicles, and the
     game's prompt offers to eat. While you eat, it offers to throw it away.
   * Groceries: stand by your fridge with the box or the bag, open the fridge and
-    pick "Put Away Groceries".
+    pick "Put Away Groceries", the first row.
 
 To change F6: scripts/lib/eatme_keys.luau, then restart the game.
 
