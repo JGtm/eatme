@@ -2,6 +2,7 @@
 -- the inventory itself, then the box of your home, then its slot for groceries. Lucia and Jason see the same things in it (seen in game).
 
 local B = require("eatme_base")
+local L = require("eatme_words").later
 local game, log = B.game, B.log
 
 local Store = {}
@@ -25,11 +26,11 @@ end
 function Store.home(): (Home?, string)
     local me = B.player()
     if me == nil then
-        return nil, "nobody is played"
+        return nil, L("nobody is played")
     end
     local inv = game("inventory_of", me)
     if type(inv) ~= "number" or inv == -1 or inv == 0 then
-        return nil, "no inventory"
+        return nil, L("no inventory")
     end
     local ready = false
     for _, from in { "inventory_top", "inventory_root" } do -- as the game's own script: the inventory first, then the character
@@ -42,7 +43,7 @@ function Store.home(): (Home?, string)
             end
         end
     end
-    return nil, if ready then "the game has no storage for this character yet" else "the inventory is not ready"
+    return nil, if ready then L("the game has no storage for this character yet") else L("the inventory is not ready")
 end
 
 -- What is in it.

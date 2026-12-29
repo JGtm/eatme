@@ -1036,7 +1036,7 @@ function S.door(self, dt, _me, at)
     end
     if self.t >= self.look_prompt and (self.prompt == nil or not Prompt.exists(self.prompt)) then
         self.look_prompt = self.t + 1
-        local id, why = Prompt.on(self.ped, self.job.words, 0, 0, 0.3)
+        local id, why = Prompt.on(self.ped, self.job.words(), 0, 0, 0.3)
         self.prompt = id
         if id == nil or why ~= nil then
             B.log_once("courier: prompt: %s", tostring(why))

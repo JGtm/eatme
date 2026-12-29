@@ -2,6 +2,8 @@
 
 local B = require("eatme_base")
 local Clock = require("eatme_clock")
+local Words = require("eatme_words")
+local T = Words.t
 
 local KEY, TOTALS, MOST = "orders", "orders_all", 30
 
@@ -73,8 +75,8 @@ function History.totals(): (number, number)
 end
 function History.when(p: Past): string
     local ago = Clock.now() - p.at
-    return if ago < 30 then "Just now" elseif ago < Clock.DAY * 0.9 then Clock.span(ago) .. " ago"
-        elseif ago < Clock.DAY * 1.5 then "Yesterday" else Clock.span(ago) .. " ago"
+    return if ago < 30 then T("Just now") elseif ago >= Clock.DAY * 0.9 and ago < Clock.DAY * 1.5 then T("Yesterday")
+        else T("{time} ago", { time = Clock.span(ago) })
 end
 
 return History

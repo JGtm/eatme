@@ -2,6 +2,8 @@
 
 local B = require("eatme_base")
 local Clock = require("eatme_clock")
+local Words = require("eatme_words")
+local T = Words.t
 
 local KEY = "deal"
 local LIVES = 2 * Clock.DAY -- how long a deal waits for you
@@ -73,11 +75,17 @@ end
 -- What it says on the pages: the offer, then the small line.
 function Deals.words(d: Deal): (string, string)
     if d.kind == "two" then
-        return "Buy one, get one", d.name
+        return T("Buy one, get one"), T(d.name)
     elseif d.kind == "gift" then
-        return "Free " .. d.name, string.format("from $%d of food", GIFT_FROM)
+        return T("Free {dish}", { dish = T(d.name) }), T("from ${from} of food", { from = GIFT_FROM })
     end
-    return string.format("%d%% off", OFF * 100), string.format("from $%d of food", OFF_FROM)
+    return T("{off}% off", { off = OFF * 100 }), T("from ${from} of food", { from = OFF_FROM })
+end
+-- The same in one line, when it comes.
+function Deals.news(d: Deal): string
+    local with = { place = d.place, dish = T(d.name), off = OFF * 100 }
+    return if d.kind == "two" then T("EatMe deal: Buy one, get one at {place}.", with)
+        elseif d.kind == "gift" then T("EatMe deal: free {dish} at {place}.", with) else T("EatMe deal: {off}% off at {place}.", with)
 end
 
 local KINDS: { Kind } = { "two", "gift", "off" }
@@ -131,21 +139,21 @@ function Deals.apply(place: Place?, n: { [string]: number }, food: number): Cut?
     local mine = n[d.key] or 0
     if d.kind == "off" then
         local ok = food >= OFF_FROM
-        return { on = ok, off = 0, cut = if ok then math.floor(food * OFF + 0.5) else 0, word = string.format("%d%% off", OFF * 100),
-            say = if ok then nil else string.format("$%d more for %d%% off.", OFF_FROM - food, OFF * 100) }
+        return { on = ok, off = 0, cut = if ok then math.floor(food * OFF + 0.5) else 0, word = T("{off}% off", { off = OFF * 100 }),
+            say = if ok then nil else T("${more} more for {off}% off.", { more = OFF_FROM - food, off = OFF * 100 }) }
     end
     local price = dish.price
-    local given = if mine > (if d.kind == "two" then 2 else 1) then "1 is free. One per order." else string.format("1 %s is free.", dish.name)
+    local given = if mine > (if d.kind == "two" then 2 else 1) then T("1 is free. One per order.") else T("1 {dish} is free.", { dish = T(dish.name) })
     if d.kind == "gift" then
         local rest = food - (if mine > 0 then price else 0) -- the $20 are without the free one
         local ok = rest >= GIFT_FROM
         local yours = ok and mine > 0
         return { on = ok, off = if yours then price else 0, cut = 0, key = if yours then d.key else nil, extra = if ok and not yours then dish else nil,
-            word = "Free dish", say = if yours then given elseif ok then nil else string.format("$%d more for a free %s.", GIFT_FROM - rest, dish.name) }
+            word = T("Free dish"), say = if yours then given elseif ok then nil else T("${more} more for a free {dish}.", { more = GIFT_FROM - rest, dish = T(dish.name) }) }
     end
     local ok = mine >= 2
-    return { on = ok, off = if ok then price else 0, cut = 0, key = if ok then d.key else nil, word = "Buy one, get one",
-        say = if ok then given elseif mine == 1 then string.format("One more %s is free.", dish.name) else string.format("Add 2 %s, pay 1.", dish.name) }
+    return { on = ok, off = if ok then price else 0, cut = 0, key = if ok then d.key else nil, word = T("Buy one, get one"),
+        say = if ok then given elseif mine == 1 then T("One more {dish} is free.", { dish = T(dish.name) }) else T("Add 2 {dish}, pay 1.", { dish = T(dish.name) }) }
 end
 
 -- Paid and delivered with it.

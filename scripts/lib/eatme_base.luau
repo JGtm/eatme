@@ -48,6 +48,7 @@ local N: { [string]: { string } } = {
     day = { "0x3ABB7F5A20D02869", "->i32" }, -- of the month
     hours = { "0x3D4E6E6637D30DF7", "->i32" },
     minutes = { "0x47DC2440B1E9DDCE", "->i32" },
+    language = { "LOCALIZATION::GET_CURRENT_LANGUAGE", "->i32" },
     print = { "0x5B0F1F5A271C2DD5", "buf->" }, -- _PRINTSTRING, heard by eatme_screen.asi
     phone_nav = { "0xF863094301664992", "i32,u32,b->" },
     -- places

@@ -11,6 +11,8 @@ local Crate = require("eatme_crate")
 local Goods = require("eatme_goods")
 local Arm = require("eatme_arm")
 local Give = require("eatme_give")
+local Words = require("eatme_words")
+local T = Words.t
 local game, log, notice = B.game, B.log, B.notice
 
 local Grocer = {}
@@ -200,7 +202,7 @@ local function offer(me: any)
         drop_prompt()
     end
     if now.prompt == nil then
-        local id, why = Prompt.on(till, "TAKE A BAG", 0, 0, 0.3)
+        local id, why = Prompt.on(till, T("TAKE A BAG"), 0, 0, 0.3)
         if id == nil then
             B.log_once("store: no prompt at the till (%s)", tostring(why))
             return
@@ -213,17 +215,17 @@ end
 function Grocer.take(why: string): boolean
     local me = B.player()
     if me == nil or not hands_free(me) then
-        notice("Your hands are full.")
+        notice(T("Your hands are full."))
         return false
     end
     local asked = Give.start(Grocer.parcel, me, function(took: number)
         log("store: the bag is on your arm after %.1f s", took)
         now.making, now.fresh, now.filled = false, Grocer.on(), -1
-        notice(if Grocer.count() > 0 then "Bag in hand, with what you had. Help yourself." else "Bag in hand. Help yourself, then pay like everyone else.")
+        notice(if Grocer.count() > 0 then T("Bag in hand, with what you had. Help yourself.") else T("Bag in hand. Help yourself, then pay like everyone else."))
     end, function(no: string)
         now.making = false
         log("store: no bag, %s", no)
-        notice("Out of bags. Try again.")
+        notice(T("Out of bags. Try again."))
     end)
     if asked then
         now.making = true
@@ -342,7 +344,7 @@ local function into_bag(item: number, how: string)
     if now.spent <= 0 then
         log("store: no money left your pocket for it")
     end
-    notice(string.format("%s: in the bag. %d in it.", good.name, Grocer.count()))
+    notice(T("{dish}: in the bag. {n} in it.", { dish = T(good.name), n = Grocer.count() }))
     now.pick, now.gone, now.spent, now.spent_at = nil, nil, 0, -math.huge
     now.fresh = false
 end

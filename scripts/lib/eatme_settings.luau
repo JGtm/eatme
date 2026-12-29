@@ -1,6 +1,7 @@
 -- EatMe: the settings page. Each one is a short list of choices, the first is what you get without touching anything. Kept between two sessions.
 
 local B = require("eatme_base")
+local Words = require("eatme_words")
 
 local KEY = "settings"
 
@@ -38,6 +39,13 @@ Settings.list = {
         { id = "off", word = "Off", about = "Stores work like before." },
     } },
 } :: { Setting }
+do -- one choice for each language there is
+    local choices = { { id = "auto", word = "The game's", about = "EatMe speaks what the game speaks." } }
+    for _, l in ipairs(Words.languages) do
+        table.insert(choices, { id = l.id, word = l.name, about = "Whatever the game speaks." })
+    end
+    table.insert(Settings.list, { key = "language", name = "Language", choices = choices })
+end
 
 Settings.changed = function(_key: string) end -- said by the main file
 
