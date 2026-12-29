@@ -46,6 +46,10 @@ Settings.list = {
         { id = "on", word = "On", about = "Take a bag at the till." },
         { id = "off", word = "Off", about = "Stores work like before." },
     } },
+    { key = "look", name = "Theme", choices = {
+        { id = "dark", word = "Dark", about = "Like your kitchen at 3 a.m." },
+        { id = "light", word = "Light", about = "Like the fridge you just opened." },
+    } },
 } :: { Setting }
 do -- one choice for each language there is
     local choices = { { id = "auto", word = "The game's", about = "EatMe speaks what the game speaks." } }

@@ -109,6 +109,7 @@ To change F6: scripts/lib/eatme_keys.luau, then restart the game.
   Long distance      on: over 3 km away, it takes longer and costs more
   Home fridge        off gives the game's own fridge back
   Grocery shopping   off: stores work as without the mod
+  Theme              dark or light
   Language           the game's, or one you pick
   Bags and orders    clears everything on the way or in your bags. Use it if
                      loading an older save left things behind.
