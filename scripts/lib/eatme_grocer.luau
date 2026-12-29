@@ -180,10 +180,37 @@ end
 
 -- The bag ---------------------------------------------------------------------------
 
+-- Why no bag can be offered now, or nil.
+local function not_now(me: any): string?
+    return if Give.busy() then "a delivery" elseif Grocer.busy() then "you eat, or your phone is out" elseif game("mission") == true then "a mission"
+        elseif game("is_dead", me) ~= false then "dead" elseif game("in_vehicle", me, true, false, false) ~= false then "in a vehicle"
+        elseif game("in_water", me) == true then "in water" elseif game("carrying", me) == true then "you carry something"
+        elseif game("running", me, false) ~= false then "you run" else nil
+end
 local function hands_free(me: any): boolean
-    return not Give.busy() and not Grocer.busy() and game("mission") ~= true and game("is_dead", me) == false
-        and game("in_vehicle", me, true, false, false) == false and game("in_water", me) ~= true and game("carrying", me) ~= true
-        and game("running", me, false) == false
+    return not_now(me) == nil
+end
+
+-- For the log only: you hold something from a store, and this file sees no store, or offers no bag. A few times, not more.
+local told_why: { [string]: boolean } = {}
+local whys = 0
+local function explain(me: any)
+    local thing = if whys < 6 then game("first_carried", me) else nil
+    if thing == nil or not alive(thing) or article(thing) == nil then
+        return
+    end
+    local why = if not Grocer.on() then "turned off in the settings" elseif not Grocer.in_store() then "no shelf known here"
+        elseif now.till == nil then "no till known near you" else nil
+    local also = not_now(me)
+    if also ~= nil then
+        why = (if why ~= nil then why .. ", " else "") .. also
+    end
+    if why ~= nil and not told_why[why] then
+        told_why[why] = true
+        whys += 1
+        log("store: you hold %08X from a store, no bag is offered (%s)", game("model_of", thing) or 0, why)
+        Grocer.describe()
+    end
 end
 
 local function drop_prompt()
@@ -506,9 +533,16 @@ function Grocer.tick(dt: number)
             unmark("turned off")
         end
         now.look -= dt
-        if now.look <= 0 and Grocer.parcel:place() == "arms" then -- still told when you are in a store: nothing is offered to eat there
+        if now.look <= 0 then
             now.look = 1
             local me = B.player()
+            if me ~= nil then
+                explain(me)
+            end
+            if Grocer.parcel:place() ~= "arms" then
+                return
+            end
+            -- still told when you are in a store: nothing is offered to eat there
             local at = if me ~= nil then B.where(me) else nil
             if at ~= nil then
                 look(at)
@@ -545,6 +579,9 @@ function Grocer.tick(dt: number)
             look(at)
         end
         offer(me)
+        if not held then
+            explain(me)
+        end
         if now.fresh and not Grocer.in_store() then
             now.fresh = false
         end

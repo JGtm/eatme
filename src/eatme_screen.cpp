@@ -34,7 +34,7 @@
 #include "minhook/include/MinHook.h"
 typedef unsigned char u8; typedef unsigned u32; typedef unsigned long long u64;
 
-static const int VERSION = 27;
+static const int VERSION = 28;
 static const u32 PW = 512, PH = 1024, PITCH = PW * 4;
 
 static char g_log[MAX_PATH]; static wchar_t g_art[MAX_PATH]; static SRWLOCK g_lk = SRWLOCK_INIT;

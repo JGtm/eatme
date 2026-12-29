@@ -124,6 +124,9 @@ only needs its line in eatme_menus.luau: translations can follow later.
   * What is in your fridge is kept in your save by the game. A few products the
     game has no place for, your bags and your past orders are kept by the mod, in
     scripts/.data/eatme.json: loading an older save does not bring them back.
+  * If "Take a Bag" or an instant delivery does not come after loading a save, take
+    your phone out and put it away. If "Take a Bag" still does not come, hold a snack
+    from the shelves for a few seconds: vise.log then says why.
   * With Home fridge off, no groceries can be ordered.
   * If your safehouse has a cupboard, chips and bars are in it, drinks are in the
     fridge. Groceries are always put away at the fridge.

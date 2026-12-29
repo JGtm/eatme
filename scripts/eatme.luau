@@ -1,4 +1,4 @@
--- EatMe 1.0.1, food delivery for GTA VI. (c) 2026 Vausito, all rights reserved (see LICENSE.txt).
+-- EatMe 1.1.0, food delivery for GTA VI. (c) 2026 Vausito, all rights reserved (see LICENSE.txt).
 --   The app     take the phone out and open EatMe: places by category, a basket, fees, a courier.
 --               Arrows, Enter (or Space) to pick, Backspace to go back. Left / Right: another category, or fewer / more.
 --               "You", at the top right: the bag, EatMe Whole (no delivery fee), the settings and your past orders.
@@ -2098,6 +2098,6 @@ end)
 
 do
     local _, all = bag_list()
-    log("EatMe 1.0.1 loaded: %d places, %d in the bag, %d in the box, %d in the fridge kept by the mod. %s eats",
+    log("EatMe 1.1.0 loaded: %d places, %d in the bag, %d in the box, %d in the fridge kept by the mod. %s eats",
         #PLACES, all, Crate.count(), Crate.cold:count(), KEY_EAT)
 end

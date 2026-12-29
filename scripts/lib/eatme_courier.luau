@@ -798,6 +798,9 @@ function Courier:again(why: string)
     self.tries += 1
     log("courier: try %d failed: %s", self.tries, why)
     self:send_away()
+    if why == "stuck on the road" and self.ride == "scooter" then
+        self.ride, self.next_kind = "car", 0 -- a second scooter was often stuck too (seen in game)
+    end
     if self.tries >= 3 then
         self:finish(if why == "no road" then "no road" else "lost")
         return

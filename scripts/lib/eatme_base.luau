@@ -369,13 +369,14 @@ function B.dollars(n: number): string
     end
 end
 
--- The game's own line for what you spend, at the right of the screen: a minus, the sum, the sign of the wallet or of BuckMe. "toast" is
--- VISE's name for that list of lines. False when the game takes none.
-local SPENT = {
-    wallet = "~COLOR_METER_FILL_VEHICLE_LOW~- %s ~BLIP_STYLE_CASH_TYPE_PCKT_NEG~",
-    BuckMe = "~COLOR_METER_FILL_VEHICLE_LOW~- %s ~BLIP_STYLE_CASH_TYPE_PAYMENT_APP_NEGATIVE~",
-}
+-- The game's own line for what you spend, at the right of the screen: a minus, the sum, the sign of the wallet. "toast" is VISE's name for
+-- that list of lines. False when the game takes none. From BuckMe the game writes it by itself: ours would be a second one (seen in game).
+local SPENT = { wallet = "~COLOR_METER_FILL_VEHICLE_LOW~- %s ~BLIP_STYLE_CASH_TYPE_PCKT_NEG~" }
 local function spent_line(price: number, from: string): boolean
+    if from == "BuckMe" then
+        log("spent: %s from BuckMe, the game shows it", B.dollars(price))
+        return true
+    end
     local gui, words = vise.gameui, SPENT[from]
     if words == nil or gui == nil or not gui.available() then
         return false

@@ -54,8 +54,17 @@ end
 local function shown(): boolean
     return (now.cmd ~= nil and Command.exists(now.cmd)) or (now.id ~= nil and Prompt.exists(now.id))
 end
+-- While you eat, the game shows the command but does not hear the controller's button (seen in game): it is then read here as well.
 local function pressed(): boolean
-    return (now.cmd ~= nil and Command.pressed(now.cmd)) or (now.id ~= nil and Prompt.pressed(now.id))
+    if (now.cmd ~= nil and Command.pressed(now.cmd)) or (now.id ~= nil and Prompt.pressed(now.id)) then
+        return true
+    end
+    local ok, yes = pcall(vise.input.pad_just_pressed, "Y")
+    if ok and yes == true and shown() then
+        B.log("hands: heard from the controller, not from the game")
+        return true
+    end
+    return false
 end
 
 local function look(dt: number)
