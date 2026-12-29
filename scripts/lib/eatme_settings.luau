@@ -34,6 +34,10 @@ Settings.list = {
         { id = "off", word = "Off", about = "Every place always delivers." },
         { id = "on", word = "On", about = "Closed in the game, closed here." },
     } },
+    { key = "distance", name = "Long distance", choices = {
+        { id = "off", word = "Off", about = "Far or near, same delivery." },
+        { id = "on", word = "On", about = "Longer, pricier, in their own list." },
+    } },
     { key = "fridge", name = "Home fridge", choices = {
         { id = "on", word = "On", about = "It shows what you have at home." },
         { id = "off", word = "Off", about = "The game's own. Your food waits." },

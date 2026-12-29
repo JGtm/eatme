@@ -117,7 +117,7 @@ Settings.changed = function(key: string)
         set_prices()
     elseif key == "language" then
         Words.use(Settings.get("language"))
-    elseif key == "closings" then
+    elseif key == "closings" or key == "distance" then
         sort_places()
     end
 end
@@ -149,7 +149,13 @@ local function why_closed(p: Place): string
     return if closed(p.cook) == "trouble" then T("Closed. Trouble at the place.") else T("Closed for now.")
 end
 
--- The closest first. Those that are closed at that moment come last.
+-- With "Long distance" on: farther than that, a place is in a list of its own, below. It takes longer and costs more, by the kilometre.
+local NEAR, FAR_FEE, FAR_WAIT = 3000, 2, 15 -- metres; $ and seconds for each kilometre more
+local function beyond(p: Place): number -- in kilometres
+    return if Settings.get("distance") == "on" then math.max(p.far - NEAR, 0) / 1000 else 0
+end
+
+-- The closest first. In each of the two lists, those that are closed at that moment come last.
 sort_places = function()
     Doors.look(PLACES)
     Doors.forget()
@@ -173,7 +179,10 @@ sort_places = function()
         shut[p] = not is_open(p)
     end
     table.sort(PLACES, function(a, b)
-        if shut[a] ~= shut[b] then
+        local away = beyond(a) > 0
+        if away ~= (beyond(b) > 0) then
+            return not away
+        elseif shut[a] ~= shut[b] then
             return shut[b]
         end
         return if a.far ~= b.far then a.far < b.far else a.name < b.name
@@ -187,6 +196,13 @@ local function full_fee(p: Place): number
 end
 local function delivery_fee(p: Place): number
     return if Whole.on() then 0 else full_fee(p)
+end
+local function far_fee(p: Place): number -- EatMe Whole does not spare this one
+    return if all_free() then 0 else math.ceil(beyond(p) * FAR_FEE)
+end
+-- Seconds before the courier leaves with n things.
+local function cook_time(p: Place, n: number): number
+    return 8 + n * 2 + math.min(p.far / 800, 12) + beyond(p) * FAR_WAIT
 end
 
 -- Your bag: what was delivered and not eaten yet, kept between two sessions ----------
@@ -454,7 +470,7 @@ local function basket_list(): { { dish: Dish, n: number } }
     end
     return list
 end
-type Bill = { food: number, delivery: number, spared: number, service: number, fee: number, total: number, deal: Deals.Cut? }
+type Bill = { food: number, delivery: number, far: number, spared: number, service: number, fee: number, total: number, deal: Deals.Cut? }
 local function bill(): Bill
     local food = 0
     for _, e in ipairs(basket_list()) do
@@ -465,11 +481,12 @@ local function bill(): Bill
     local deal = Deals.apply(place, basket.n, food)
     food -= if deal ~= nil then deal.off else 0
     if all_free() then
-        return { food = 0, delivery = 0, spared = 0, service = 0, fee = 0, total = 0 }
+        return { food = 0, delivery = 0, far = 0, spared = 0, service = 0, fee = 0, total = 0 }
     end
     local service = math.max(1, math.floor(food * 0.1 + 0.5)) -- on the price before the discount, like the real ones
-    return { food = food, delivery = delivery, spared = if place ~= nil then full_fee(place) - delivery else 0, service = service, fee = 1,
-        total = food - (if deal ~= nil then deal.cut else 0) + delivery + service + 1, deal = deal }
+    local far = if place ~= nil then far_fee(place) else 0
+    return { food = food, delivery = delivery, far = far, spared = if place ~= nil then full_fee(place) - delivery else 0, service = service, fee = 1,
+        total = food - (if deal ~= nil then deal.cut else 0) + delivery + far + service + 1, deal = deal }
 end
 
 type Perks = { free: Dish?, key: string?, deal: boolean, spared: number } -- the dish on top, or the one with a free one; a deal was used; the delivery not paid
@@ -806,7 +823,7 @@ local function place_order()
     local ride = if place.home then "car" elseif wish ~= "any" then wish elseif place.pizza or math.random() < 0.5 then "scooter" else "car"
     local b = bill()
     local deal = b.deal
-    send_order(place, basket_list(), b.total, 8 + basket_count() * 2 + math.min(place.far / 800, 12), ride,
+    send_order(place, basket_list(), b.total, cook_time(place, basket_count()), ride,
         { free = if deal ~= nil then deal.extra else nil, key = if deal ~= nil then deal.key else nil, deal = deal ~= nil and deal.on, spared = b.spared },
         Settings.get("delivery") == "instant")
     basket.place, basket.n = nil, {}
@@ -1135,6 +1152,7 @@ local VIEWS: { [string]: () -> View } = {}
 -- The round pictures of the categories; the picked one stays in sight.
 local CAT_W, CAT_LIKED = 94, 2
 local CAT_ROW = 2 -- the categories are the second line of the home page, after "You"
+local RIDE = 40 -- seconds the courier is on the road, more or less
 local function draw_cats(y: number)
     for i, c in ipairs(Menus.cats) do
         local x = SIDE + (i - 1) * CAT_W - page.cat_x
@@ -1229,16 +1247,23 @@ function VIEWS.home(): View
         end
     end
     local liked = page.cat == CAT_LIKED
-    text(if page.cat == 1 then T("Near you") elseif liked then T("Your favorites") else T("{kind} near you", { kind = T(cat) }), SIDE + 4, y - 4, 25, 700, C.text)
-    y += 38
-    local none = true
+    local part = nil :: boolean? -- which list: false near you, true farther away
+    local function title(words: string)
+        text(words, SIDE + 4, y - 4, 25, 700, C.text)
+        y += 38
+    end
     for _, p in ipairs(PLACES) do
         if page.cat ~= 1 and not (if liked then Favorites.has(p.name) else p.cats[cat]) then
             continue
         end
-        none = false
-        local shut = not is_open(p)
-        local wide = if shut then 110 else 134
+        local away = beyond(p) > 0
+        if part ~= away then
+            part = away
+            title(if away then (if page.cat == 1 then T("Farther away") else T("{kind}, farther away", { kind = T(cat) }))
+                elseif page.cat == 1 then T("Near you") elseif liked then T("Your favorites") else T("{kind} near you", { kind = T(cat) }))
+        end
+        local shut, fee = not is_open(p), delivery_fee(p) + far_fee(p)
+        local wide = if shut then 110 elseif fee > 9 then 148 else 134
         table.insert(rows, { y = y, h = 142, r = 28, draw = function(at, _)
             ramp(SIDE, at, WIDE, 142, 28, p.tint, dark(p.tint, 0.55))
             clip(SIDE, at, WIDE, 142, 28)
@@ -1252,10 +1277,14 @@ function VIEWS.home(): View
                 box(SIDE + 22, at + 92, wide, 34, 17, C.line)
                 text(T("Closed"), SIDE + 22 + wide / 2, at + 94, 20, 700, C.text, "c", wide - 14)
             else
-                box(SIDE + 22, at + 92, wide, 34, 17, if whole then C.green else C.mustard)
-                text(T("${fee} delivery", { fee = delivery_fee(p) }), SIDE + 22 + wide / 2, at + 94, 20, 700, C.ink, "c")
+                box(SIDE + 22, at + 92, wide, 34, 17, if whole and fee == 0 then C.green else C.mustard)
+                text(T("${fee} delivery", { fee = fee }), SIDE + 22 + wide / 2, at + 94, 20, 700, C.ink, "c")
             end
-            text(miles(p.far), SIDE + 36 + wide, at + 95, 19, 600, C.text, "l", 130, 0.8)
+            local where = miles(p.far)
+            if away and not shut and Settings.get("delivery") ~= "instant" then
+                where ..= "  ·  " .. Clock.span(math.ceil((cook_time(p, 1) + RIDE) / 10) * 5) -- a second is half a minute of the game
+            end
+            text(where, SIDE + 36 + wide, at + 95, 19, 600, C.text, "l", if shut then 100 else 190, 0.8)
             if Favorites.has(p.name) then
                 disc(W - SIDE - 32, at + 109, 18, C.bg, 0.6)
                 text("♥", W - SIDE - 32, at + 93, 24, 700, C.red, "c")
@@ -1271,7 +1300,8 @@ function VIEWS.home(): View
         end })
         y += 156
     end
-    if liked and none then
+    if liked and part == nil then
+        title(T("Your favorites"))
         text(T("None yet. It's not them, it's you."), SIDE + 4, y + 4, 21, 600, C.text, "l", 460)
         text(T("Open a place and press up: the heart."), SIDE + 4, y + 36, 20, 400, C.dim, "l", 460)
     end
@@ -1396,6 +1426,9 @@ function VIEWS.basket(): View
     end
     local whole = Whole.on()
     table.insert(lines, { if whole then T("Delivery, EatMe Whole") else T("Delivery, {distance}", { distance = miles(if place ~= nil then place.far else 0) }), b.delivery })
+    if b.far > 0 then
+        table.insert(lines, { T("Long distance"), b.far })
+    end
     table.insert(lines, { T("Service fee"), b.service })
     table.insert(lines, { T("Fee for the other fees"), b.fee })
     local deep = #lines * 34
@@ -1455,7 +1488,7 @@ function VIEWS.track(): View
     dish_art(if o.status == "cook" or o.status == "hold" or o.pay ~= nil then o.place.art elseif courier.ride == "car" then ART.car else ART.scooter,
         W / 2 - 100, 116, 200)
     text(T(s[1]), W / 2, 366, 42, 900, C.text, "c")
-    text(T(s[2]), W / 2, 420, 21, 400, C.dim, "c", 460)
+    text(if o.status == "cook" and o.pay == nil and beyond(o.place) > 0 then T("It comes from far away. It takes longer.") else T(s[2]), W / 2, 420, 21, 400, C.dim, "c", 460)
     local step = if o.status == "here" or o.pay ~= nil then 3 elseif o.status == "way" then 2 else 1
     for i = 1, 3 do
         box(SIDE + (i - 1) * 159, 470, 150, 10, 5, if i <= step then C.mustard else C.line)
