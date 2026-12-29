@@ -77,6 +77,9 @@ local N: { [string]: { string } } = {
     -- the courier
     seat = { "0x61E3F9C208A4F29D", "h,h,i32->" },
     in_this = { "0xD86446245C11B5F8", "h,h,b,b,b->b" },
+    say = { "0xD72BDB9D71FB0122", "h,buf->b" }, -- PLAY_PED_AMBIENT_SPEECH_NATIVE
+    says = { "0x56C92433B5671DD7", "h->u32" }, -- _GET_PLAYING_SPEECH_CONTEXT
+    last_said = { "0x897996699400483D", "h->u32" }, -- _GET_LAST_PLAYED_SPEECH_FOR_PED
     calm = { "0x9268240B607556B2", "h,b->" },
     -- carrying, as the game does it
     make_object = { "VISE::_CREATE_OBJECT", "u64,v3,b->i32" },

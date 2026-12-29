@@ -442,7 +442,7 @@ local function bill(): Bill
 end
 
 type Perks = { free: Dish?, key: string?, deal: boolean, spared: number } -- the dish on top, or the one with a free one; a deal was used; the delivery not paid
-type Order = { place: Place, list: { { dish: Dish, n: number } }, perks: Perks?, total: number, name: string, status: string, paid: string?, line: boolean?,
+type Order = { place: Place, list: { { dish: Dish, n: number } }, perks: Perks?, total: number, name: string, status: string, paid: string?, line: boolean?, tip: number?,
     pay: (() -> boolean)?, t: number, told: string? } -- pay: instant, nobody brings it
 local order = nil :: Order?
 local courier = Courier.new()
@@ -573,14 +573,19 @@ local function on_event(what: string, more: any?)
     elseif what == "paid" then
         local next_step = if o.place.home then T("Take the box to your fridge.") elseif Hands.pad() then T("Stand still with the bag to eat.")
             else T("Press {key} to eat.", { key = KEY_EAT })
+        local from = if o.paid == "free" then "" else T(tostring(o.paid))
         if o.line then -- the game's own line says what it cost: only what to do next, and once is enough
             if not told_next[next_step] then
                 told_next[next_step] = true
                 notice(next_step)
             end
-        else
-            notice(if o.paid == "free" then T("On the house. {next}", { next = next_step })
-                else T("Paid {total} ({from}). {next}", { total = dollars(o.total), from = T(tostring(o.paid)), next = next_step }))
+        else notice(if o.tip ~= nil then T("Paid {total}, {tip} of it a tip ({from}). {next}",
+                { total = dollars(o.total + o.tip), tip = dollars(o.tip), from = from, next = next_step })
+            elseif o.paid == "free" then T("On the house. {next}", { next = next_step })
+            else T("Paid {total} ({from}). {next}", { total = dollars(o.total), from = from, next = next_step }))
+        end
+        if o.pay == nil then -- instant: nobody brought it
+            courier:goodbye(o.tip ~= nil)
         end
         order = nil
     else
@@ -613,6 +618,7 @@ local function pick_courier(): (string, string)
     return name, sex
 end
 
+local TIP = 0.15 -- of the whole order, and never less than $2; yours to change at the door, from $1 to $100, and never more than you have
 local function send_order(place: Place, list: { { dish: Dish, n: number } }, total: number, cook: number, ride: string, perks: Perks?, instant: boolean?)
     local name, sex = pick_courier()
     local free = if perks ~= nil then perks.free else nil
@@ -625,16 +631,47 @@ local function send_order(place: Place, list: { { dish: Dish, n: number } }, tot
     if free ~= nil then
         table.insert(things, "1x " .. free.name .. " (free)")
     end
+    local tip = math.max(2, math.ceil(total * TIP)) -- the one you want
+    local function room(): number -- for a tip: all of it is paid from the wallet, or all of it from BuckMe
+        return math.max(B.money()) - total
+    end
+    local function tip_now(): number
+        return math.min(tip, room())
+    end
     log("order from %s: %s, %s", place.name, table.concat(things, ", "), dollars(total))
     local job = {
         name = o.name, sex = sex, who = place.staff[sex], cook = cook, pizza = place.pizza, box = place.home, ride = ride,
         words = function(): string -- said when he stands there: the language may have changed since
             return if total > 0 then T("TAKE ORDER ({total})", { total = dollars(total) }) else T("TAKE ORDER")
         end,
+        asks = function(): { string }
+            local words, can = { if total > 0 then T("Take Order ({total})", { total = dollars(total) }) else T("Take Order") }, tip_now()
+            if can >= 1 then
+                table.insert(words, T("With a {tip} Tip ({total})", { tip = dollars(can), total = dollars(total + can) }))
+            end
+            return words
+        end,
+        tip_by = function(n: number): boolean
+            local was, most = tip_now(), math.min(math.max(tip, 100), room())
+            if most < 1 then
+                return false
+            end
+            tip = math.clamp(was + n, 1, most)
+            return tip ~= was
+        end,
+        tip_word = function(): string return T("Tip: {tip}", { tip = dollars(tip_now()) }) end,
         event = on_event,
         tag = function(): string return T("{name} (EatMe)", { name = name }) end,
-        pay = function(): boolean
-            local from, line = B.pay(total)
+        pay = function(tipped: boolean?): boolean
+            local more = if tipped then tip_now() else 0
+            local from, line = nil, false
+            if more >= 1 then
+                from, line = B.pay(total + more)
+            end
+            o.tip = if from ~= nil then more else nil
+            if from == nil then
+                from, line = B.pay(total) -- not enough for the tip: the order all the same
+            end
             o.line = line
             if from == nil then
                 return false
@@ -662,7 +699,7 @@ local function send_order(place: Place, list: { { dish: Dish, n: number } }, tot
                 Whole.spared(perks.spared)
                 History.add(place.name, kept, total, perks.spared)
             end
-            log("delivered, paid %s from %s", dollars(total), from)
+            log("delivered, paid %s from %s, tip %s", dollars(total), from, dollars(o.tip or 0))
             return true
         end,
     }
@@ -1052,7 +1089,7 @@ local STATUS = {
     cook = { L("In the kitchen"), L("Somebody is washing their hands. Hopefully.") },
     hold = { L("On hold"), L("The kitchen waits until you are free.") },
     way = { L("On the way"), L("Running red lights for you.") },
-    here = { L("At your door"), L("Press the button on your courier.") },
+    here = { L("At your door"), L("Look at your courier to take it.") },
     instant = { L("Ready"), L("Put your phone away, hands free.") },
 }
 

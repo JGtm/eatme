@@ -80,7 +80,9 @@ By hand:
   * Take your phone out and open EatMe. It may be on the second page of the phone.
     Arrows to move, Enter to pick, Backspace to go back. Y on a controller opens
     your basket.
-  * When the courier is at your side, use the prompt to take your order and pay.
+  * When the courier is at your side, look at them (left trigger, or right mouse
+    button) to say hello, or to take your order and pay, with a tip or without.
+    Left and right change the tip.
   * F6 eats the next thing of your bag, or pick one in the app: You, Your bag.
     Shift+F6 throws away what you are eating.
   * Without F6: stand still with the bag in your arms, away from vehicles, and the
